@@ -2,8 +2,10 @@
 
 import hashlib
 import os
+import re
 import sys
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -16,10 +18,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from schema.evidence import Evidence, EvidenceType
 
-
 load_dotenv(PROJECT_ROOT / ".env")
 
-print("START: connector file is running")
+# "closes #12", "fixes #7", "resolved #3" in a PR description = linked to a task
+_LINK_RE = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.IGNORECASE)
+
+
 def person_id_for_username(username: str) -> str:
     """Return a stable pseudonymous identifier without storing the username."""
     normalized = username.casefold().encode("utf-8")
@@ -37,6 +41,15 @@ def get_github_client(token: str | None = None) -> Github:
     if not access_token:
         raise ValueError("Set GITHUB_TOKEN in the project .env file.")
     return Github(auth=Auth.Token(access_token))
+
+
+def _login(user) -> str:
+    """GitHub returns no user for deleted accounts; treat them as one 'ghost'."""
+    return user.login if user is not None else "ghost"
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() if value else None
 
 
 def _make_evidence(
@@ -62,40 +75,46 @@ def _make_evidence(
     )
 
 
-def collect_repo_evidence(repo_name: str, token: str | None = None) -> tuple[list[dict], list[Evidence]]:
-    """Fetch issues, PRs, reviews, merge state, and check runs for one repo.
+def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20):
+    """Yield (tasks, evidence) in small batches: one per issue, then one per PR.
 
-    The task dictionaries contain only database task metadata. Evidence payloads
-    contain identifiers and status metadata, never issue bodies or source code.
+    Only the `limit` most recent issues and PRs are read, so a first run is quick.
+    Payloads hold status metadata only, never issue text or source code.
     """
     g = get_github_client(token)
-    print("DEBUG repo name:", repr(repo_name))
-    repo = g.get_repo(repo_name)  # use whatever variable is inside get_repo(...)
+    repo = g.get_repo(repo_name)
 
-    tasks: list[dict] = []
-    evidence: list[Evidence] = []
-
-    # GitHub's issue endpoint also returns PR-shaped issues; both are tasks.
-    for issue in repo.get_issues(state="all"):
+    issues = repo.get_issues(state="all", sort="created", direction="desc")
+    for issue in islice(issues, limit):
         task_id = task_id_for_issue(repo_name, issue.number)
-        username = issue.user.login
-        tasks.append({"task_id": task_id, "title": issue.title})
-        evidence.append(
-            _make_evidence(
-                evidence_id=f"github:issue:{repo_name}#{issue.number}",
-                username=username,
-                task_id=task_id,
-                evidence_type=EvidenceType.COLLABORATION,
-                timestamp=issue.created_at,
-                payload={"kind": "issue", "number": issue.number, "state": issue.state},
-                explanation="GitHub issue metadata collected.",
-            )
+        task = {"task_id": task_id, "title": issue.title}
+        milestone = getattr(issue, "milestone", None)
+        ev = _make_evidence(
+            evidence_id=f"github:issue:{repo_name}#{issue.number}",
+            username=_login(issue.user),
+            task_id=task_id,
+            evidence_type=EvidenceType.COLLABORATION,
+            timestamp=issue.created_at,
+            payload={
+                "kind": "issue",
+                "number": issue.number,
+                "state": issue.state,
+                "created_at": _iso(issue.created_at),
+                "closed_at": _iso(issue.closed_at),
+                "due_on": _iso(milestone.due_on) if milestone else None,
+            },
+            explanation="GitHub issue metadata collected.",
         )
+        yield [task], [ev]
 
-    for pull in repo.get_pulls(state="all"):
+    pulls = repo.get_pulls(state="all", sort="created", direction="desc")
+    for pull in islice(pulls, limit):
         task_id = task_id_for_issue(repo_name, pull.number)
-        author = pull.user.login
-        evidence.append(
+        task = {"task_id": task_id, "title": pull.title}
+        author = _login(pull.user)
+        batch: list[Evidence] = []
+
+        batch.append(
             _make_evidence(
                 evidence_id=f"github:pull:{repo_name}#{pull.number}",
                 username=author,
@@ -108,46 +127,55 @@ def collect_repo_evidence(repo_name: str, token: str | None = None) -> tuple[lis
                     "state": pull.state,
                     "draft": pull.draft,
                     "head_sha": pull.head.sha,
+                    "changed_lines": (pull.additions or 0) + (pull.deletions or 0),
+                    "linked_issue": bool(_LINK_RE.search(pull.body or "")),  # flag only, text not stored
                 },
                 explanation="GitHub pull request metadata collected.",
             )
         )
-        evidence.append(
+        batch.append(
             _make_evidence(
                 evidence_id=f"github:merge:{repo_name}#{pull.number}",
                 username=author,
                 task_id=task_id,
                 evidence_type=EvidenceType.CODE,
                 timestamp=pull.merged_at or pull.updated_at,
-                payload={"kind": "merge_status", "number": pull.number, "merged": pull.merged, "merged_at": pull.merged_at.isoformat() if pull.merged_at else None},
+                payload={
+                    "kind": "merge_status",
+                    "number": pull.number,
+                    "merged": pull.merged,
+                    "merged_at": _iso(pull.merged_at),
+                },
                 explanation="GitHub pull request merge status collected.",
             )
         )
 
         for review in pull.get_reviews():
-            reviewer = review.user.login
-            evidence.append(
+            batch.append(
                 _make_evidence(
                     evidence_id=f"github:review:{repo_name}#{pull.number}:{review.id}",
-                    username=reviewer,
+                    username=_login(review.user),
                     task_id=task_id,
                     evidence_type=EvidenceType.COLLABORATION,
                     timestamp=review.submitted_at or pull.updated_at,
-                    payload={"kind": "review", "number": pull.number, "review_id": review.id, "state": review.state},
+                    payload={
+                        "kind": "review",
+                        "number": pull.number,
+                        "review_id": review.id,
+                        "state": review.state,
+                    },
                     explanation="GitHub pull request review metadata collected.",
                 )
             )
 
-        check_runs = repo.get_commit(pull.head.sha).get_check_runs()
-        for check in check_runs:
-            timestamp = check.completed_at or check.started_at or pull.updated_at
-            evidence.append(
+        for check in repo.get_commit(pull.head.sha).get_check_runs():
+            batch.append(
                 _make_evidence(
                     evidence_id=f"github:check:{repo_name}#{pull.number}:{check.id}",
                     username=author,
                     task_id=task_id,
                     evidence_type=EvidenceType.CODE,
-                    timestamp=timestamp,
+                    timestamp=check.completed_at or check.started_at or pull.updated_at,
                     payload={
                         "kind": "check_run",
                         "number": pull.number,
@@ -161,4 +189,15 @@ def collect_repo_evidence(repo_name: str, token: str | None = None) -> tuple[lis
                 )
             )
 
-    return tasks, evidence
+        yield [task], batch
+
+
+def collect_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20):
+    """Return (tasks, evidence) lists for one repo (kept for existing callers and tests)."""
+    tasks: dict[str, dict] = {}
+    evidence: list[Evidence] = []
+    for batch_tasks, batch_evidence in iter_repo_evidence(repo_name, token, limit):
+        for t in batch_tasks:
+            tasks[t["task_id"]] = t
+        evidence.extend(batch_evidence)
+    return list(tasks.values()), evidence

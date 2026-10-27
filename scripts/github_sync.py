@@ -11,16 +11,20 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from db.database import SessionLocal
 from db.models import EvidenceRecord, Person, Task
-from connectors.github_connector import collect_repo_evidence
-
+from connectors.github_connector import iter_repo_evidence
 
 def save_collection(tasks: list[dict], evidence: list, session) -> int:
     """Persist tasks, pseudonymous people, and evidence; return evidence count."""
-    for task_data in tasks:
+    # One row per task (a dict keyed by id removes duplicates)
+    for task_data in {t["task_id"]: t for t in tasks}.values():
         session.merge(Task(task_id=task_data["task_id"], title=task_data["title"]))
 
+    # One row per person, written before the evidence that points to them
+    for person_id in {item.person_id for item in evidence}:
+        session.merge(Person(person_id=person_id))
+    session.flush()
+
     for item in evidence:
-        session.merge(Person(person_id=item.person_id))
         session.merge(
             EvidenceRecord(
                 id=item.id,
@@ -38,18 +42,22 @@ def save_collection(tasks: list[dict], evidence: list, session) -> int:
     session.commit()
     return len(evidence)
 
-
 def main() -> None:
-    """Collect one repository and save its tasks and evidence to SQLite."""
+    """Collect one repository in small batches and save each batch immediately."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", help="Public GitHub repository, for example owner/name")
+    parser.add_argument("--limit", type=int, default=20,
+                        help="Max recent issues and max recent PRs to read (default 20)")
     args = parser.parse_args()
 
-    tasks, evidence = collect_repo_evidence(args.repo)
+    total_tasks = total_evidence = 0
     with SessionLocal() as session:
-        count = save_collection(tasks, evidence, session)
-    print(f"Saved {len(tasks)} tasks and {count} evidence records for {args.repo}.")
-
+        for tasks, evidence in iter_repo_evidence(args.repo, limit=args.limit):
+            save_collection(tasks, evidence, session)   # saved now, so Ctrl+C keeps progress
+            total_tasks += len(tasks)
+            total_evidence += len(evidence)
+            print(f"  saved so far: {total_tasks} tasks, {total_evidence} evidence", flush=True)
+    print(f"Done: {total_tasks} tasks and {total_evidence} evidence records for {args.repo}.")
 
 if __name__ == "__main__":
     main()
