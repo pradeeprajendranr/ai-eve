@@ -25,6 +25,10 @@ def _ci(p):
 
 def verify_code(payload, min_lines=5):
     """Return (verification 0-1 or None, confidence 0-1, explanation)."""
+    # Open and unmerged = still in progress: no verdict yet (a gap, not a failure)
+    if payload.get("state") == "open" and not payload.get("merged"):
+        return None, 0.0, "In progress: pull request is still open, so no verdict yet."
+
     signals = {
         "merged": payload.get("merged"),
         "approved": _approved(payload),

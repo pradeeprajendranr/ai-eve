@@ -28,3 +28,7 @@ def test_unknown_ci_lowers_confidence_not_score():
 def test_no_data_is_a_gap():
     v, c, _ = verify_code({})
     assert v is None and c == 0.0
+
+def test_open_pr_is_in_progress_not_failure():
+    v, c, note = verify_code({**GOOD, "merged": False, "state": "open"})
+    assert v is None and c == 0.0 and "In progress" in note

@@ -1,0 +1,5 @@
+version: "developer-v0.1"
+weights:
+  timeliness: 0.30
+  code: 0.70
+min_confidence: 0.30   # below this, the score is flagged "low evidence"
