@@ -28,6 +28,11 @@ def owner_of(rows):
                 return person_id
     return None
 
+def is_bot_task(rows):
+    return any(p.get("author_is_bot") for _, p in rows
+               if p.get("kind") in ("pull_request", "issue"))
+
+
 
 def main() -> None:
     profile = load_profile("developer")
@@ -44,6 +49,9 @@ def main() -> None:
         print(f"{'task':34} {'owner':12} {'score':>6} {'conf':>6}  flag")
         for task_id, rows in sorted(by_task.items()):
             payloads = [p for _, p in rows]
+            if is_bot_task(rows):
+                print(f"{task_id[:34]:34} {'bot':12} {'skip':>6}")
+                continue
             results = {
                 "timeliness": verify_timeliness(*task_timing(payloads)),
                 "code": verify_code(aggregate_pr(payloads)),

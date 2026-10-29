@@ -80,3 +80,19 @@ def test_cli_main_saves_each_batch(monkeypatch, capsys):
 
     assert session.commit.call_count == 2          # one commit per batch
     assert "Done: 2 tasks" in capsys.readouterr().out
+
+
+
+def test_bot_author_is_flagged(monkeypatch):
+    client = _fake_client()
+    bot = NS(login="dependabot[bot]", type="Bot")
+    issue = NS(number=9, title="Bump dep", user=bot, state="open",
+               created_at=T, closed_at=None, milestone=None)
+    repo = client.get_repo("o/r")
+    repo.get_issues = lambda **kw: [issue]
+    repo.get_pulls = lambda **kw: []
+    monkeypatch.setattr(gc, "get_github_client", lambda token=None: client)
+
+    _, evidence = gc.collect_repo_evidence("o/r", limit=5)
+
+    assert evidence[0].payload["author_is_bot"] is True

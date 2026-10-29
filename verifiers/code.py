@@ -28,7 +28,9 @@ def verify_code(payload, min_lines=5):
     # Open and unmerged = still in progress: no verdict yet (a gap, not a failure)
     if payload.get("state") == "open" and not payload.get("merged"):
         return None, 0.0, "In progress: pull request is still open, so no verdict yet."
-
+        # Closed without merging (duplicate, abandoned, superseded): not evidence of poor work
+    if payload.get("state") == "closed" and payload.get("merged") is False:
+        return None, 0.0, "Closed without merging: not counted as a failure."
     signals = {
         "merged": payload.get("merged"),
         "approved": _approved(payload),

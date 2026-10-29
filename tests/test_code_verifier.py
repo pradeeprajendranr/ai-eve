@@ -32,3 +32,8 @@ def test_no_data_is_a_gap():
 def test_open_pr_is_in_progress_not_failure():
     v, c, note = verify_code({**GOOD, "merged": False, "state": "open"})
     assert v is None and c == 0.0 and "In progress" in note
+
+def test_closed_unmerged_pr_is_not_a_failure():
+    v, c, note = verify_code({**GOOD, "merged": False, "state": "closed"})
+    assert v is None and c == 0.0 and "Closed without merging" in note
+    

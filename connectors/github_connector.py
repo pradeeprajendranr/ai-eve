@@ -51,6 +51,11 @@ def _login(user) -> str:
 def _iso(value) -> str | None:
     return value.isoformat() if value else None
 
+def _is_bot(user) -> bool:
+    """Dependabot, pre-commit-ci, etc. are not people and must not get person scores."""
+    if user is None:
+        return False
+    return getattr(user, "type", None) == "Bot" or str(user.login).endswith("[bot]")
 
 def _make_evidence(
     *,
@@ -102,6 +107,7 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
                 "created_at": _iso(issue.created_at),
                 "closed_at": _iso(issue.closed_at),
                 "due_on": _iso(milestone.due_on) if milestone else None,
+                "author_is_bot": _is_bot(issue.user),
             },
             explanation="GitHub issue metadata collected.",
         )
@@ -128,7 +134,8 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
                     "draft": pull.draft,
                     "head_sha": pull.head.sha,
                     "changed_lines": (pull.additions or 0) + (pull.deletions or 0),
-                    "linked_issue": bool(_LINK_RE.search(pull.body or "")),  # flag only, text not stored
+                    "linked_issue": bool(_LINK_RE.search(pull.body or "")), 
+                    "author_is_bot": _is_bot(pull.user), # flag only, text not stored
                 },
                 explanation="GitHub pull request metadata collected.",
             )
