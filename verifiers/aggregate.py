@@ -29,6 +29,7 @@ def aggregate_pr(payloads: list[dict]) -> dict:
 
     return {
         "merged": merge.get("merged"),
+        "state": pr.get("state"),
         "reviews": reviews,
         "ci_state": ci_state,
         "linked_issue": pr.get("linked_issue"),

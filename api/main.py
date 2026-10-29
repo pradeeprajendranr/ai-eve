@@ -88,13 +88,38 @@ def _evidence_dict(r) -> dict:
     d["payload"] = _decode(d.get("payload"))
     d["evidence_type"] = getattr(d.get("evidence_type"), "value", d.get("evidence_type"))
     return d
-
+def _best_per_task(rows) -> list:
+    """rows newest first: one row per task, a manager override beating computed rows."""
+    best = {}
+    for r in rows:
+        cur = best.get(r["task_id"])
+        if cur is None or (r["profile_version"] == store.OVERRIDE_VERSION
+                           and cur["profile_version"] != store.OVERRIDE_VERSION):
+            best[r["task_id"]] = r
+    return [{**dict(r),
+             "overridden": r["profile_version"] == store.OVERRIDE_VERSION,
+             "low_evidence": (r["explanation"] or "").startswith("[LOW EVIDENCE]")}
+            for r in best.values()]
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
+@app.get("/me")
+def me(who: Principal = Depends(get_principal)):
+    """Who the API key belongs to (the dashboard uses this to show the right controls)."""
+    return {"role": who.role, "identity": who.identity}
 
+
+@app.get("/scores")
+def list_scores(session=Depends(get_session), who: Principal = Depends(get_principal)):
+    """Effective score per task. Employees get their own tasks only."""
+    sc = _table(session, "scores")
+    query = select(sc).order_by(sc.c.created_at.desc(), sc.c.id.desc())
+    if who.role == "employee":
+        query = query.where(sc.c.person_id == who.identity)
+    tasks = _best_per_task(session.execute(query).mappings().all())
+    return {"count": len(tasks), "tasks": tasks}
 @app.get("/score")
 def get_score(task_id: str = Query(..., description="e.g. github:pallets/click#3877"),
               session=Depends(get_session), who: Principal = Depends(get_principal)):
@@ -133,17 +158,12 @@ def person_scores(person_id: str, session=Depends(get_session),
     rows = session.execute(
         select(sc).where(sc.c.person_id == person_id)
         .order_by(sc.c.created_at.desc(), sc.c.id.desc())).mappings().all()
+        
     if not rows:
         raise HTTPException(404, "No scores for this person.")
-    best = {}
-    for r in rows:   # newest first
-        cur = best.get(r["task_id"])
-        if cur is None or (r["profile_version"] == store.OVERRIDE_VERSION
-                           and cur["profile_version"] != store.OVERRIDE_VERSION):
-            best[r["task_id"]] = r
-    tasks = [{**dict(r), "overridden": r["profile_version"] == store.OVERRIDE_VERSION}
-             for r in best.values()]
+    tasks = _best_per_task(rows)
     return {"person_id": person_id, "task_count": len(tasks), "tasks": tasks}
+
 
 
 class OverrideRequest(BaseModel):

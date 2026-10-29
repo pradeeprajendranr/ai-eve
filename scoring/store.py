@@ -33,12 +33,14 @@ def _audit(session, audit, actor, action, target, details):
 def save_task_score(session, task_id: str, person_id: str, result: dict) -> bool:
     """Store one computed score, replacing the previous computed row for the same
     task and profile version. Returns False when there is no score to store."""
-    if result["score"] is None:
-        return False
     scores, _ = _tables(session)
+    # Always clear the old computed row first, so a task that has become a gap
+    # (for example an open PR) does not keep a stale score. Overrides are untouched.
     session.execute(delete(scores).where(
         scores.c.task_id == task_id,
         scores.c.profile_version == result["profile_version"]))
+    if result["score"] is None:
+        return False
     explanation = result["explanation"]
     if result["low_evidence"]:
         explanation = "[LOW EVIDENCE] " + explanation

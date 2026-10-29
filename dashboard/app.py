@@ -1,0 +1,117 @@
+"""AI-EVE dashboard (Streamlit). It talks to the API only, so the API's rules apply.
+
+Run (with the API already running):  python -m streamlit run dashboard/app.py
+"""
+
+import json
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+import pandas as pd
+import streamlit as st
+
+from dashboard.client import ApiClient, ApiError
+
+st.set_page_config(page_title="AI-EVE", layout="wide")
+st.title("AI-EVE: evidence-based work scores")
+st.caption("Decision support for managers, not an automatic judge. "
+           "Every score comes with its reasons and the evidence behind it.")
+
+if "flash" in st.session_state:                       # message kept across a rerun
+    st.success(st.session_state.pop("flash"))
+
+with st.sidebar:
+    st.header("Connection")
+    base_url = st.text_input("API address", "http://127.0.0.1:8000")
+    api_key = st.text_input("API key", type="password")
+    st.caption("Your key decides what you can see and do (employee, lead or admin).")
+
+if not api_key:
+    st.info("Enter your API key in the sidebar to begin.")
+    st.stop()
+
+client = ApiClient(base_url, api_key)
+try:
+    me = client.me()
+    rows = client.scores()["tasks"]
+except ApiError as err:
+    st.error(str(err))
+    st.stop()
+
+st.sidebar.success(f"Signed in as {me['role']}")
+if me["role"] == "employee":
+    st.info("You can see your own tasks only.")
+if not rows:
+    st.warning("No scores yet. Run scripts\\score_all.py first.")
+    st.stop()
+
+df = pd.DataFrame(rows)
+df["task"] = df["task_id"].str.replace(r"^github:", "", regex=True)
+df["owner"] = df["person_id"].str[:11]
+df["flag"] = df.apply(lambda r: "OVERRIDDEN" if r["overridden"]
+                      else ("LOW EVIDENCE" if r["low_evidence"] else ""), axis=1)
+
+hide_low = st.checkbox("Hide low-evidence tasks", value=True,
+                       help="Tasks with thin evidence give unreliable scores.")
+view = df[~df["low_evidence"] | df["overridden"]] if hide_low else df
+
+c1, c2, c3 = st.columns(3)
+c1.metric("Tasks shown", len(view))
+c2.metric("Manager overrides", int(df["overridden"].sum()))
+c3.metric("Low-evidence tasks", int(df["low_evidence"].sum()))
+
+if view.empty:
+    st.info("Nothing to show with this filter.")
+    st.stop()
+
+st.subheader("Task scores")
+st.dataframe(view[["task", "owner", "score", "flag", "profile_version"]], hide_index=True)
+st.bar_chart(view.set_index("task")["score"])
+
+st.subheader("Why this score?")
+choice = st.selectbox("Task", view["task_id"].tolist())
+detail = client.score(choice)
+st.markdown(f"**Score {detail['score']:.2f}**, profile `{detail['profile_version']}`")
+st.text(detail["explanation"])
+
+try:
+    evidence = client.evidence(choice)
+    st.caption("Evidence behind this score")
+    keep = ("state", "merged", "conclusion", "status", "changed_lines", "linked_issue", "name")
+    st.dataframe(pd.DataFrame([{
+        "type": e["evidence_type"],
+        "kind": (e["payload"] or {}).get("kind", ""),
+        "when": e["timestamp"],
+        "who": e["person_id"][:11],
+        "details": ", ".join(f"{k}={v}" for k, v in (e["payload"] or {}).items() if k in keep),
+    } for e in evidence]), hide_index=True)
+except ApiError as err:
+    st.info(f"No evidence rows available: {err}")
+
+if me["role"] in ("lead", "admin"):
+    st.subheader("Manager override")
+    st.caption("Recorded in the audit log with your name and reason. "
+               "The computed score is kept and shown in the explanation.")
+    with st.form("override_form"):
+        new_score = st.number_input("New score (0 to 1)", min_value=0.0, max_value=1.0,
+                                    value=float(detail["score"]), step=0.05)
+        reason = st.text_area("Reason (required)")
+        submitted = st.form_submit_button("Save override")
+    if submitted:
+        try:
+            client.override(choice, new_score, reason)
+            st.session_state["flash"] = f"Override saved for {choice} and logged."
+            st.rerun()
+        except ApiError as err:
+            st.error(str(err))
+
+if me["role"] == "employee":
+    st.subheader("My data")
+    if st.button("Prepare my data export"):
+        data = client.export(me["identity"])
+        st.download_button("Download my data (JSON)", json.dumps(data, default=str, indent=2),
+                           file_name="my_ai_eve_data.json", mime="application/json")

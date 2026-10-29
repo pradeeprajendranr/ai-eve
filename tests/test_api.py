@@ -150,3 +150,39 @@ def test_delete_is_admin_only_and_removes_everything(client, factory):
     with factory() as s:
         _, audit = store._tables(s)
         assert [r["action"] for r in s.execute(select(audit)).mappings()] == ["delete_person"]
+
+
+def test_me_reports_role_and_identity(client):
+    assert client.get("/me", headers=H("k_lead")).json() == {"role": "lead", "identity": "lead_1"}
+    assert client.get("/me", headers=H("k_alice")).json()["identity"] == "gh_alice"
+    assert client.get("/me").status_code == 401
+
+
+def test_scores_list_is_scoped_by_role(client):
+    mine = client.get("/scores", headers=H("k_alice")).json()
+    assert mine["count"] == 1 and mine["tasks"][0]["task_id"] == "t1"
+    everyone = client.get("/scores", headers=H("k_lead")).json()
+    assert everyone["count"] == 2
+
+
+def test_scores_list_shows_override_and_low_evidence_flags(client, factory):
+    with factory() as s:
+        store.save_task_score(s, "t3", "gh_bob", {**result(0.5), "low_evidence": True})
+        s.commit()
+    client.post("/override", headers=H("k_lead"),
+                json={"task_id": "t1", "score": 0.4, "reason": "Blocked by vendor"})
+    rows = {t["task_id"]: t for t in client.get("/scores", headers=H("k_lead")).json()["tasks"]}
+    assert rows["t1"]["overridden"] is True and rows["t1"]["score"] == 0.4
+    assert rows["t3"]["low_evidence"] is True and rows["t2"]["low_evidence"] is False
+
+
+def test_task_that_becomes_a_gap_loses_its_stale_score_but_keeps_override(client, factory):
+    client.post("/override", headers=H("k_lead"),
+                json={"task_id": "t1", "score": 0.4, "reason": "Blocked by vendor"})
+    with factory() as s:
+        store.save_task_score(s, "t1", "gh_alice", {**result(None)})   # now a gap
+        store.save_task_score(s, "t2", "gh_bob", {**result(None)})
+        s.commit()
+    assert client.get("/score", params={"task_id": "t2"}, headers=H("k_lead")).status_code == 404
+    kept = client.get("/score", params={"task_id": "t1"}, headers=H("k_lead")).json()
+    assert kept["score"] == 0.4 and kept["overridden"] is True
