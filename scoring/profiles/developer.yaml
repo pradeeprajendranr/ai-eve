@@ -1,5 +1,10 @@
-version: "developer-v0.1"
+version: "developer-v0.2"
 weights:
   timeliness: 0.30
   code: 0.70
-min_confidence: 0.30   # below this, the score is flagged "low evidence"
+min_confidence: 0.30
+timeliness:
+  completion: submitted    # submitted = merged PRs count from the moment they were opened
+                           # merged    = work counts as done when merged or closed
+  penalty_per_day: 0.1     # lose this much per day late
+  overdue_score: 0.3       # fixed provisional score for work not submitted by the deadline

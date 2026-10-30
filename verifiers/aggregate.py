@@ -37,10 +37,26 @@ def aggregate_pr(payloads: list[dict]) -> dict:
     }
 
 
-def task_timing(payloads: list[dict]) -> tuple:
-    """Return (due_at, completed_at) for verify_timeliness()."""
+def task_timing(payloads: list[dict], completion: str = "merged") -> tuple:
+    """Return (due_at, completed_at) for verify_timeliness().
+
+    completion="merged": work counts as done when it was merged (or the issue closed).
+    completion="submitted": for MERGED pull requests, work counts as done when the PR was
+    opened, so a slow reviewer does not make the author look late. An unmerged PR never
+    counts as submitted work (opening an empty PR before the deadline must not pay off).
+    """
     issue = next((p for p in payloads if p.get("kind") == "issue"), {})
     merge = next((p for p in payloads if p.get("kind") == "merge_status"), {})
-    due_at = issue.get("due_on")
+    pr = next((p for p in payloads if p.get("kind") == "pull_request"), {})
+
     completed_at = merge.get("merged_at") or issue.get("closed_at")
-    return due_at, completed_at
+    if completion == "submitted" and merge.get("merged"):
+        completed_at = pr.get("created_at") or completed_at
+    return issue.get("due_on"), completed_at
+
+
+def github_due_source(payloads: list[dict]):
+    """Where the GitHub deadline came from: 'milestone', 'label', 'body' or None.
+    Rows collected before due_source existed only knew about milestones."""
+    issue = next((p for p in payloads if p.get("kind") == "issue"), {})
+    return issue.get("due_source") or ("milestone" if issue.get("due_on") else None)

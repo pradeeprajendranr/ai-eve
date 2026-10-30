@@ -45,3 +45,13 @@ class ApiClient:
 
     def export(self, person_id: str) -> dict:
         return self._request("GET", f"/people/{person_id}/export")
+
+    def tasks(self) -> dict:
+        return self._request("GET", "/tasks")
+
+    def deadline(self, task_id: str) -> dict:
+        return self._request("GET", "/deadline", params={"task_id": task_id})
+
+    def set_deadline(self, task_id: str, due_at: str, reason: str) -> dict:
+        return self._request("POST", "/deadline",
+                             json={"task_id": task_id, "due_at": due_at, "reason": reason})

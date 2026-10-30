@@ -3,6 +3,7 @@
 import json
 import sys
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -15,7 +16,8 @@ from db.database import SessionLocal
 from db.models import EvidenceRecord
 from scoring.engine import load_profile, score_task
 from scoring.store import OVERRIDE_VERSION, get_effective_score, save_task_score
-from verifiers.aggregate import aggregate_pr, task_timing
+from scoring.task_deadlines import get_all_deadlines
+from verifiers.aggregate import aggregate_pr, github_due_source, task_timing
 from verifiers.code import verify_code
 from verifiers.timeliness import verify_timeliness
 
@@ -28,16 +30,23 @@ def owner_of(rows):
                 return person_id
     return None
 
+
 def is_bot_task(rows):
     return any(p.get("author_is_bot") for _, p in rows
                if p.get("kind") in ("pull_request", "issue"))
 
 
-
 def main() -> None:
     profile = load_profile("developer")
+    settings = profile.get("timeliness", {})
+    completion = settings.get("completion", "merged")
+    penalty = settings.get("penalty_per_day", 0.1)
+    overdue_score = settings.get("overdue_score", 0.3)
+    now = datetime.now(timezone.utc)       # used only to spot overdue, unsubmitted work
+
     by_task = defaultdict(list)
     with SessionLocal() as session:
+        manager_deadlines = get_all_deadlines(session)
         for row in session.scalars(select(EvidenceRecord)):
             payload = row.payload
             if isinstance(payload, str):
@@ -52,8 +61,18 @@ def main() -> None:
             if is_bot_task(rows):
                 print(f"{task_id[:34]:34} {'bot':12} {'skip':>6}")
                 continue
+
+            # A deadline set by a manager in AI-EVE beats one found in GitHub text or labels.
+            github_due, completed_at = task_timing(payloads, completion)
+            if task_id in manager_deadlines:
+                due_at, source = manager_deadlines[task_id].isoformat(), "manager"
+            else:
+                due_at, source = github_due, github_due_source(payloads) or "manager"
+
             results = {
-                "timeliness": verify_timeliness(*task_timing(payloads)),
+                "timeliness": verify_timeliness(
+                    due_at, completed_at, penalty_per_day=penalty, now=now,
+                    due_source=source, overdue_score=overdue_score),
                 "code": verify_code(aggregate_pr(payloads)),
             }
             r = score_task(results, profile)

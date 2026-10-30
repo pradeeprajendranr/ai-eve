@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import MetaData, Table, delete, select
 
 from db.database import SessionLocal
-from scoring import store
+from scoring import store, task_deadlines
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -228,3 +229,46 @@ from fastapi.responses import RedirectResponse
 @app.get("/", include_in_schema=False)
 def root():
     return RedirectResponse("/docs")
+
+
+
+class DeadlineRequest(BaseModel):
+    task_id: str
+    due_at: datetime            # include a timezone, e.g. 2026-11-05T23:59:59+05:30
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@app.get("/tasks")
+def list_all_tasks(session=Depends(get_session),
+                   who: Principal = Depends(require("lead", "admin"))):
+    """Every task with its manager-set deadline (used by the dashboard's deadline form)."""
+    return {"tasks": task_deadlines.list_tasks(session)}
+
+
+@app.get("/deadline")
+def read_deadline(task_id: str = Query(...), session=Depends(get_session),
+                  who: Principal = Depends(get_principal)):
+    """The manager-set deadline. Employees may read it only for tasks they worked on."""
+    if who.role == "employee":
+        ev = _table(session, "evidence")
+        mine = session.execute(select(ev.c.id).where(
+            ev.c.task_id == task_id, ev.c.person_id == who.identity).limit(1)).first()
+        if mine is None:
+            raise HTTPException(403, "You can only access your own data.")
+    elif not task_deadlines.task_exists(session, task_id):
+        raise HTTPException(404, "Unknown task.")
+    due = task_deadlines.get_deadline(session, task_id)
+    return {"task_id": task_id, "due_at": due.isoformat() if due else None}
+
+
+@app.post("/deadline")
+def set_deadline(body: DeadlineRequest, session=Depends(get_session),
+                 who: Principal = Depends(require("lead", "admin"))):
+    """Leads and admins only. The change, with its reason, is written to the audit log."""
+    try:
+        task_deadlines.set_deadline(session, body.task_id, body.due_at, body.reason, who.identity)
+    except ValueError as err:
+        session.rollback()
+        raise HTTPException(404 if "Unknown task" in str(err) else 400, str(err))
+    due = task_deadlines.get_deadline(session, body.task_id)
+    return {"task_id": body.task_id, "due_at": due.isoformat() if due else None}

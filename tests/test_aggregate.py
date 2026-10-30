@@ -32,3 +32,31 @@ def test_timing_prefers_merge_date_and_reads_due_date():
              "closed_at": "2026-10-11T00:00:00+00:00"}
     assert task_timing([issue, MERGE]) == ("2026-10-10T00:00:00+00:00",
                                            "2026-10-09T12:00:00+00:00")
+
+from verifiers.aggregate import github_due_source
+
+PR_FULL = {"kind": "pull_request", "state": "closed", "created_at": "2026-10-01T00:00:00+00:00"}
+MERGED = {"kind": "merge_status", "merged": True, "merged_at": "2026-10-12T12:00:00+00:00"}
+
+
+def test_submitted_policy_uses_pr_opening_time_for_merged_prs():
+    issue = {"kind": "issue", "due_on": "2026-10-10T00:00:00+00:00"}
+    assert task_timing([issue, PR_FULL, MERGED], "submitted")[1] == "2026-10-01T00:00:00+00:00"
+    assert task_timing([issue, PR_FULL, MERGED], "merged")[1] == "2026-10-12T12:00:00+00:00"
+
+
+def test_submitted_policy_ignores_unmerged_prs():
+    unmerged = {"kind": "merge_status", "merged": False, "merged_at": None}
+    assert task_timing([PR_FULL, unmerged], "submitted")[1] is None
+
+
+def test_submitted_policy_falls_back_when_old_data_has_no_created_at():
+    old_pr = {"kind": "pull_request", "state": "closed"}
+    assert task_timing([old_pr, MERGED], "submitted")[1] == "2026-10-12T12:00:00+00:00"
+
+
+def test_due_source_reading_including_old_rows():
+    assert github_due_source([{"kind": "issue", "due_on": "x", "due_source": "label"}]) == "label"
+    assert github_due_source([{"kind": "issue", "due_on": "x"}]) == "milestone"   # old rows
+    assert github_due_source([{"kind": "issue", "due_on": None}]) is None
+    assert github_due_source([]) is None

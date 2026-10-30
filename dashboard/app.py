@@ -5,6 +5,7 @@ Run (with the API already running):  python -m streamlit run dashboard/app.py
 
 import json
 import sys
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -79,9 +80,17 @@ st.markdown(f"**Score {detail['score']:.2f}**, profile `{detail['profile_version
 st.text(detail["explanation"])
 
 try:
+    due = client.deadline(choice)["due_at"]
+    st.caption(f"Manager-set deadline: {due}" if due else
+               "No manager-set deadline for this task (a deadline from GitHub may be used).")
+except ApiError:
+    pass
+
+try:
     evidence = client.evidence(choice)
     st.caption("Evidence behind this score")
-    keep = ("state", "merged", "conclusion", "status", "changed_lines", "linked_issue", "name")
+    keep = ("state", "merged", "conclusion", "status", "changed_lines", "linked_issue", "name",
+            "due_on", "due_source")
     st.dataframe(pd.DataFrame([{
         "type": e["evidence_type"],
         "kind": (e["payload"] or {}).get("kind", ""),
@@ -108,6 +117,34 @@ if me["role"] in ("lead", "admin"):
             st.rerun()
         except ApiError as err:
             st.error(str(err))
+
+    st.subheader("Set a deadline")
+    st.caption("A deadline set here beats deadlines found in GitHub labels or issue text. "
+               "Every change is recorded in the audit log with your reason.")
+    try:
+        task_rows = client.tasks()["tasks"]
+    except ApiError as err:
+        task_rows = []
+        st.error(str(err))
+    if task_rows:
+        names = {t["task_id"]: f"{t['task_id']} | {(t['title'] or '')[:45]} | "
+                               f"due {t['due_at'] or 'none'}" for t in task_rows}
+        with st.form("deadline_form"):
+            pick = st.selectbox("Task", list(names), format_func=names.get, key="deadline_task")
+            day = st.date_input("Deadline date (end of that day)", key="deadline_day")
+            offset = st.number_input("UTC offset in minutes (India = 330)", value=330, step=30,
+                                     key="deadline_offset")
+            why = st.text_input("Reason (required)", key="deadline_reason")
+            save = st.form_submit_button("Save deadline")
+        if save:
+            due_at = datetime.combine(day, time(23, 59, 59),
+                                      tzinfo=timezone(timedelta(minutes=int(offset))))
+            try:
+                client.set_deadline(pick, due_at.isoformat(), why)
+                st.session_state["flash"] = f"Deadline saved for {pick} and logged."
+                st.rerun()
+            except ApiError as err:
+                st.error(str(err))
 
 if me["role"] == "employee":
     st.subheader("My data")

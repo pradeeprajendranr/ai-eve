@@ -96,3 +96,52 @@ def test_bot_author_is_flagged(monkeypatch):
     _, evidence = gc.collect_repo_evidence("o/r", limit=5)
 
     assert evidence[0].payload["author_is_bot"] is True
+
+
+def _one_issue(monkeypatch, issue):
+    client = _fake_client()
+    repo = client.get_repo("o/r")
+    repo.get_issues = lambda **kw: [issue]
+    repo.get_pulls = lambda **kw: []
+    monkeypatch.setattr(gc, "get_github_client", lambda token=None: client)
+    _, evidence = gc.collect_repo_evidence("o/r", limit=5)
+    return evidence[0]
+
+
+def test_issue_without_labels_or_body_has_no_deadline(monkeypatch):
+    ev = _one_issue(monkeypatch, NS(number=3, title="x", user=_user("a"), state="open",
+                                    created_at=T, closed_at=None, milestone=None))
+    assert ev.payload["due_on"] is None and ev.payload["due_source"] is None
+
+
+def test_deadline_from_issue_text_and_the_text_is_not_stored(monkeypatch):
+    issue = NS(number=4, title="x", user=_user("a"), state="open", created_at=T,
+               closed_at=None, milestone=None, labels=[],
+               body="Secret internal details\nDue: 2026-11-05\nMore secrets")
+    ev = _one_issue(monkeypatch, issue)
+    assert ev.payload["due_on"] == "2026-11-05T23:59:59+00:00"
+    assert ev.payload["due_source"] == "body"
+    assert "Secret" not in str(ev.payload)
+
+
+def test_deadline_from_label_beats_milestone(monkeypatch):
+    issue = NS(number=5, title="x", user=_user("a"), state="open", created_at=T,
+               closed_at=None, labels=[NS(name="bug"), NS(name="due:2026-11-05")],
+               milestone=NS(due_on=datetime(2026, 12, 1, tzinfo=timezone.utc)))
+    ev = _one_issue(monkeypatch, issue)
+    assert ev.payload["due_source"] == "label"
+    assert ev.payload["due_on"] == "2026-11-05T23:59:59+00:00"
+
+
+def test_deadline_from_milestone_still_works(monkeypatch):
+    issue = NS(number=6, title="x", user=_user("a"), state="open", created_at=T, closed_at=None,
+               milestone=NS(due_on=datetime(2026, 12, 1, tzinfo=timezone.utc)))
+    ev = _one_issue(monkeypatch, issue)
+    assert ev.payload["due_source"] == "milestone"
+    assert ev.payload["due_on"].startswith("2026-12-01")
+
+def test_pull_request_payload_has_its_opening_time(monkeypatch):
+    monkeypatch.setattr(gc, "get_github_client", lambda token=None: _fake_client())
+    _, evidence = gc.collect_repo_evidence("o/r", limit=5)
+    pr = next(e for e in evidence if e.payload["kind"] == "pull_request")
+    assert pr.payload["created_at"] == T.isoformat()

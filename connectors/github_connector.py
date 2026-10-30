@@ -11,11 +11,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 from github import Auth, Github
 
-# Include the project root when this connector file is run directly.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from connectors.deadlines import extract_due_date
 from schema.evidence import Evidence, EvidenceType
 
 load_dotenv(PROJECT_ROOT / ".env")
@@ -51,33 +51,19 @@ def _login(user) -> str:
 def _iso(value) -> str | None:
     return value.isoformat() if value else None
 
+
 def _is_bot(user) -> bool:
     """Dependabot, pre-commit-ci, etc. are not people and must not get person scores."""
     if user is None:
         return False
     return getattr(user, "type", None) == "Bot" or str(user.login).endswith("[bot]")
 
-def _make_evidence(
-    *,
-    evidence_id: str,
-    username: str,
-    task_id: str,
-    evidence_type: EvidenceType,
-    timestamp: datetime,
-    payload: dict,
-    explanation: str,
-) -> Evidence:
+
+def _make_evidence(*, evidence_id, username, task_id, evidence_type, timestamp, payload, explanation):
     """Create a normalized evidence object from GitHub metadata."""
-    return Evidence(
-        id=evidence_id,
-        person_id=person_id_for_username(username),
-        task_id=task_id,
-        evidence_type=evidence_type,
-        source="github",
-        timestamp=timestamp,
-        payload=payload,
-        explanation=explanation,
-    )
+    return Evidence(id=evidence_id, person_id=person_id_for_username(username),
+                    task_id=task_id, evidence_type=evidence_type, source="github",
+                    timestamp=timestamp, payload=payload, explanation=explanation)
 
 
 def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20):
@@ -94,19 +80,23 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
         task_id = task_id_for_issue(repo_name, issue.number)
         task = {"task_id": task_id, "title": issue.title}
         milestone = getattr(issue, "milestone", None)
+        # The deadline can come from a label, the issue text, or the milestone.
+        # Only the extracted date is stored, never the text itself.
+        labels = [label.name for label in (getattr(issue, "labels", None) or [])]
+        due_at, due_source = extract_due_date(
+            getattr(issue, "body", None), labels, milestone.due_on if milestone else None)
         ev = _make_evidence(
             evidence_id=f"github:issue:{repo_name}#{issue.number}",
-            username=_login(issue.user),
-            task_id=task_id,
-            evidence_type=EvidenceType.COLLABORATION,
-            timestamp=issue.created_at,
+            username=_login(issue.user), task_id=task_id,
+            evidence_type=EvidenceType.COLLABORATION, timestamp=issue.created_at,
             payload={
                 "kind": "issue",
                 "number": issue.number,
                 "state": issue.state,
                 "created_at": _iso(issue.created_at),
                 "closed_at": _iso(issue.closed_at),
-                "due_on": _iso(milestone.due_on) if milestone else None,
+                "due_on": due_at,
+                "due_source": due_source,
                 "author_is_bot": _is_bot(issue.user),
             },
             explanation="GitHub issue metadata collected.",
@@ -118,84 +108,43 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
         task_id = task_id_for_issue(repo_name, pull.number)
         task = {"task_id": task_id, "title": pull.title}
         author = _login(pull.user)
-        batch: list[Evidence] = []
-
-        batch.append(
-            _make_evidence(
-                evidence_id=f"github:pull:{repo_name}#{pull.number}",
-                username=author,
-                task_id=task_id,
-                evidence_type=EvidenceType.CODE,
-                timestamp=pull.created_at,
-                payload={
-                    "kind": "pull_request",
-                    "number": pull.number,
-                    "state": pull.state,
-                    "draft": pull.draft,
-                    "head_sha": pull.head.sha,
-                    "changed_lines": (pull.additions or 0) + (pull.deletions or 0),
-                    "linked_issue": bool(_LINK_RE.search(pull.body or "")), 
-                    "author_is_bot": _is_bot(pull.user), # flag only, text not stored
-                },
-                explanation="GitHub pull request metadata collected.",
-            )
-        )
-        batch.append(
-            _make_evidence(
-                evidence_id=f"github:merge:{repo_name}#{pull.number}",
-                username=author,
-                task_id=task_id,
-                evidence_type=EvidenceType.CODE,
-                timestamp=pull.merged_at or pull.updated_at,
-                payload={
-                    "kind": "merge_status",
-                    "number": pull.number,
-                    "merged": pull.merged,
-                    "merged_at": _iso(pull.merged_at),
-                },
-                explanation="GitHub pull request merge status collected.",
-            )
-        )
-
+        batch = []
+        batch.append(_make_evidence(
+            evidence_id=f"github:pull:{repo_name}#{pull.number}", username=author,
+            task_id=task_id, evidence_type=EvidenceType.CODE, timestamp=pull.created_at,
+            payload={
+                "kind": "pull_request", "number": pull.number, "state": pull.state,
+                "draft": pull.draft, "head_sha": pull.head.sha, "created_at": _iso(pull.created_at),
+                "changed_lines": (pull.additions or 0) + (pull.deletions or 0),
+                "linked_issue": bool(_LINK_RE.search(pull.body or "")),  # flag only, text not stored
+                "author_is_bot": _is_bot(pull.user),
+            },
+            explanation="GitHub pull request metadata collected."))
+        batch.append(_make_evidence(
+            evidence_id=f"github:merge:{repo_name}#{pull.number}", username=author,
+            task_id=task_id, evidence_type=EvidenceType.CODE,
+            timestamp=pull.merged_at or pull.updated_at,
+            payload={"kind": "merge_status", "number": pull.number,
+                     "merged": pull.merged, "merged_at": _iso(pull.merged_at)},
+            explanation="GitHub pull request merge status collected."))
         for review in pull.get_reviews():
-            batch.append(
-                _make_evidence(
-                    evidence_id=f"github:review:{repo_name}#{pull.number}:{review.id}",
-                    username=_login(review.user),
-                    task_id=task_id,
-                    evidence_type=EvidenceType.COLLABORATION,
-                    timestamp=review.submitted_at or pull.updated_at,
-                    payload={
-                        "kind": "review",
-                        "number": pull.number,
-                        "review_id": review.id,
-                        "state": review.state,
-                    },
-                    explanation="GitHub pull request review metadata collected.",
-                )
-            )
-
+            batch.append(_make_evidence(
+                evidence_id=f"github:review:{repo_name}#{pull.number}:{review.id}",
+                username=_login(review.user), task_id=task_id,
+                evidence_type=EvidenceType.COLLABORATION,
+                timestamp=review.submitted_at or pull.updated_at,
+                payload={"kind": "review", "number": pull.number,
+                         "review_id": review.id, "state": review.state},
+                explanation="GitHub pull request review metadata collected."))
         for check in repo.get_commit(pull.head.sha).get_check_runs():
-            batch.append(
-                _make_evidence(
-                    evidence_id=f"github:check:{repo_name}#{pull.number}:{check.id}",
-                    username=author,
-                    task_id=task_id,
-                    evidence_type=EvidenceType.CODE,
-                    timestamp=check.completed_at or check.started_at or pull.updated_at,
-                    payload={
-                        "kind": "check_run",
-                        "number": pull.number,
-                        "check_id": check.id,
-                        "name": check.name,
-                        "status": check.status,
-                        "conclusion": check.conclusion,
-                        "head_sha": pull.head.sha,
-                    },
-                    explanation="GitHub CI check result collected for the pull request.",
-                )
-            )
-
+            batch.append(_make_evidence(
+                evidence_id=f"github:check:{repo_name}#{pull.number}:{check.id}",
+                username=author, task_id=task_id, evidence_type=EvidenceType.CODE,
+                timestamp=check.completed_at or check.started_at or pull.updated_at,
+                payload={"kind": "check_run", "number": pull.number, "check_id": check.id,
+                         "name": check.name, "status": check.status,
+                         "conclusion": check.conclusion, "head_sha": pull.head.sha},
+                explanation="GitHub CI check result collected for the pull request."))
         yield [task], batch
 
 
