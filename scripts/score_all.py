@@ -19,6 +19,7 @@ from scoring.store import OVERRIDE_VERSION, get_effective_score, save_task_score
 from scoring.task_deadlines import get_all_deadlines
 from verifiers.aggregate import aggregate_pr, github_due_source, task_timing
 from verifiers.code import verify_code
+from verifiers.document import verify_documents
 from verifiers.timeliness import verify_timeliness
 
 
@@ -42,9 +43,12 @@ def main() -> None:
     completion = settings.get("completion", "merged")
     penalty = settings.get("penalty_per_day", 0.1)
     overdue_score = settings.get("overdue_score", 0.3)
+    doc_settings = profile.get("document", {})
     now = datetime.now(timezone.utc)       # used only to spot overdue, unsubmitted work
 
     by_task = defaultdict(list)
+    docs_by_task = defaultdict(list)       # document evidence, with timestamps for copy checks
+    doc_index = []                         # every known document sketch (copy detection)
     with SessionLocal() as session:
         manager_deadlines = get_all_deadlines(session)
         for row in session.scalars(select(EvidenceRecord)):
@@ -52,6 +56,12 @@ def main() -> None:
             if isinstance(payload, str):
                 payload = json.loads(payload)
             by_task[row.task_id].append((row.person_id, payload))
+            if payload.get("kind") == "document":
+                docs_by_task[row.task_id].append(
+                    {"person_id": row.person_id, "timestamp": row.timestamp, "payload": payload})
+                doc_index.append({"task_id": row.task_id, "person_id": row.person_id,
+                                  "path": payload.get("path"), "timestamp": row.timestamp,
+                                  "sha256": payload.get("sha256"), "minhash": payload.get("minhash")})
 
         per_person = defaultdict(list)
         saved = 0
@@ -74,6 +84,7 @@ def main() -> None:
                     due_at, completed_at, penalty_per_day=penalty, now=now,
                     due_source=source, overdue_score=overdue_score),
                 "code": verify_code(aggregate_pr(payloads)),
+                "document": verify_documents(docs_by_task.get(task_id, []), doc_index, doc_settings),
             }
             r = score_task(results, profile)
             owner = owner_of(rows)

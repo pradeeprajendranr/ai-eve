@@ -1,10 +1,19 @@
-version: "developer-v0.2"
+version: "developer-v0.3"
 weights:
-  timeliness: 0.30
-  code: 0.70
+  timeliness: 0.25
+  code: 0.55
+  document: 0.20
 min_confidence: 0.30
 timeliness:
   completion: submitted    # submitted = merged PRs count from the moment they were opened
                            # merged    = work counts as done when merged or closed
   penalty_per_day: 0.1     # lose this much per day late
   overdue_score: 0.3       # fixed provisional score for work not submitted by the deadline
+document:
+  min_words: 100           # words needed for full length credit
+  relevance_low: 0.05      # similarity to the task at or below this = unrelated
+  relevance_high: 0.30     # similarity at or above this = clearly on topic
+  copy_suspect: 0.50       # overlap with an earlier document above this lowers the score
+  copy_certain: 0.90       # overlap at or above this = copied
+  min_added_lines: 10      # lines added or changed for full freshness credit
+  max_docs: 3              # documents counted per task

@@ -36,6 +36,7 @@ def test_weights_are_configurable():
     r = score_task({"timeliness": (0.5, 0.2, "x"), "code": (0.9, 0.9, "y")}, heavy)
     assert r["score"] == pytest.approx(0.633, abs=1e-3)
 
-
 def test_developer_profile_file_loads():
-    assert set(load_profile("developer")["weights"]) == {"timeliness", "code"}
+    profile = load_profile("developer")
+    assert set(profile["weights"]) == {"timeliness", "code", "document"}
+    assert sum(profile["weights"].values()) == pytest.approx(1.0)

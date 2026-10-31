@@ -9,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 
 from dotenv import load_dotenv
-from github import Auth, Github
+from github import Auth, Github, GithubException
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -17,11 +17,16 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from connectors.deadlines import extract_due_date
 from schema.evidence import Evidence, EvidenceType
+from textkit.features import build_features, task_features
 
 load_dotenv(PROJECT_ROOT / ".env")
 
 # "closes #12", "fixes #7", "resolved #3" in a PR description = linked to a task
 _LINK_RE = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.IGNORECASE)
+
+DOC_EXTENSIONS = (".md", ".markdown", ".txt", ".rst")
+MAX_DOCS_PER_PR = 5
+MAX_DOC_BYTES = 200_000
 
 
 def person_id_for_username(username: str) -> str:
@@ -64,6 +69,42 @@ def _make_evidence(*, evidence_id, username, task_id, evidence_type, timestamp, 
     return Evidence(id=evidence_id, person_id=person_id_for_username(username),
                     task_id=task_id, evidence_type=evidence_type, source="github",
                     timestamp=timestamp, payload=payload, explanation=explanation)
+
+
+def _document_evidence(repo, repo_name, pull, task_id, author):
+    """One evidence row per documentation file the PR added or changed.
+
+    The text is read in memory, turned into features (statistics, a content hash, a copy
+    sketch and a topic vector) and discarded: no document text is ever stored.
+    """
+    get_files = getattr(pull, "get_files", None)
+    if get_files is None:
+        return []
+    try:
+        files = [f for f in get_files()
+                 if f.status != "removed" and f.filename.lower().endswith(DOC_EXTENSIONS)]
+    except GithubException:
+        return []
+    task_part = task_features(f"{pull.title or ''}\n{pull.body or ''}")
+    rows = []
+    for f in files[:MAX_DOCS_PER_PR]:
+        try:
+            content = repo.get_contents(f.filename, ref=pull.head.sha)
+            if content.size > MAX_DOC_BYTES:
+                continue
+            text = content.decoded_content.decode("utf-8", errors="replace")
+        except GithubException:
+            continue                        # unreadable file: skip it, never stop the sync
+        path_id = hashlib.sha1(f.filename.encode("utf-8")).hexdigest()[:12]
+        rows.append(_make_evidence(
+            evidence_id=f"github:doc:{repo_name}#{pull.number}:{path_id}",
+            username=author, task_id=task_id, evidence_type=EvidenceType.DOCUMENT,
+            timestamp=pull.created_at,
+            payload={"kind": "document", "number": pull.number, "path": f.filename,
+                     "status": f.status, "additions": f.additions, "deletions": f.deletions,
+                     **build_features(text), **task_part},
+            explanation="Documentation file features collected (text not stored)."))
+    return rows
 
 
 def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20):
@@ -145,6 +186,7 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
                          "name": check.name, "status": check.status,
                          "conclusion": check.conclusion, "head_sha": pull.head.sha},
                 explanation="GitHub CI check result collected for the pull request."))
+        batch.extend(_document_evidence(repo, repo_name, pull, task_id, author))
         yield [task], batch
 
 
