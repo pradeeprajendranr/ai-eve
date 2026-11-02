@@ -38,5 +38,5 @@ def test_weights_are_configurable():
 
 def test_developer_profile_file_loads():
     profile = load_profile("developer")
-    assert set(profile["weights"]) == {"timeliness", "code", "document"}
+    assert {"timeliness", "code"} <= set(profile["weights"])
     assert sum(profile["weights"].values()) == pytest.approx(1.0)

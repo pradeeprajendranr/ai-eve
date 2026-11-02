@@ -1,8 +1,9 @@
-version: "developer-v0.3"
+version: "developer-v0.4"
 weights:
   timeliness: 0.25
-  code: 0.55
+  code: 0.45
   document: 0.20
+  screenshot: 0.10
 min_confidence: 0.30
 timeliness:
   completion: submitted    # submitted = merged PRs count from the moment they were opened
@@ -17,3 +18,10 @@ document:
   copy_certain: 0.90       # overlap at or above this = copied
   min_added_lines: 10      # lines added or changed for full freshness credit
   max_docs: 3              # documents counted per task
+screenshot:
+  relevance_low: 0.03      # on-screen text similarity to the task at or below this = unrelated
+  relevance_high: 0.20     # at or above this = clearly related
+  min_words: 8             # words of readable text for full legibility credit
+  reuse_close: 6           # perceptual-hash difference (of 64 bits) at or below = same picture
+  reuse_far: 12            # at or above = a different picture
+  max_shots: 3             # screenshots counted per task

@@ -16,8 +16,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from connectors.deadlines import extract_due_date
+from connectors.images import extract_image_urls, fetch_image
 from schema.evidence import Evidence, EvidenceType
 from textkit.features import build_features, task_features
+from textkit.imagekit import screenshot_features
+from textkit.ocr import read_text
 
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -27,6 +30,10 @@ _LINK_RE = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.IGNO
 DOC_EXTENSIONS = (".md", ".markdown", ".txt", ".rst")
 MAX_DOCS_PER_PR = 5
 MAX_DOC_BYTES = 200_000
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+MAX_SHOTS_PER_TASK = 5
+MAX_IMAGE_FILE_BYTES = 1_000_000      # the contents API only returns files up to about 1 MB
 
 
 def person_id_for_username(username: str) -> str:
@@ -71,20 +78,25 @@ def _make_evidence(*, evidence_id, username, task_id, evidence_type, timestamp, 
                     timestamp=timestamp, payload=payload, explanation=explanation)
 
 
-def _document_evidence(repo, repo_name, pull, task_id, author):
+def _pr_files(pull) -> list:
+    """The files a PR changed (fetched once and shared). A GitHub error means no files."""
+    get_files = getattr(pull, "get_files", None)
+    if get_files is None:
+        return []
+    try:
+        return list(get_files())
+    except GithubException:
+        return []
+
+
+def _document_evidence(repo, repo_name, pull, task_id, author, all_files):
     """One evidence row per documentation file the PR added or changed.
 
     The text is read in memory, turned into features (statistics, a content hash, a copy
     sketch and a topic vector) and discarded: no document text is ever stored.
     """
-    get_files = getattr(pull, "get_files", None)
-    if get_files is None:
-        return []
-    try:
-        files = [f for f in get_files()
-                 if f.status != "removed" and f.filename.lower().endswith(DOC_EXTENSIONS)]
-    except GithubException:
-        return []
+    files = [f for f in all_files
+             if f.status != "removed" and f.filename.lower().endswith(DOC_EXTENSIONS)]
     task_part = task_features(f"{pull.title or ''}\n{pull.body or ''}")
     rows = []
     for f in files[:MAX_DOCS_PER_PR]:
@@ -104,6 +116,47 @@ def _document_evidence(repo, repo_name, pull, task_id, author):
                      "status": f.status, "additions": f.additions, "deletions": f.deletions,
                      **build_features(text), **task_part},
             explanation="Documentation file features collected (text not stored)."))
+    return rows
+
+
+def _screenshot_evidence(repo, repo_name, *, number, task_id, author, timestamp,
+                         title, body, files=(), ref=None):
+    """One evidence row per screenshot attached to a task: images linked in its description
+    (GitHub-hosted only) and image files committed in the PR.
+
+    The image and any text read from it (OCR) are turned into features and discarded.
+    """
+    task_text = f"{title or ''}\n{body or ''}"
+    candidates = []                                   # (source, path, image bytes)
+    for url in extract_image_urls(body)[:MAX_SHOTS_PER_TASK]:
+        data = fetch_image(url)
+        if data:
+            candidates.append(("description", None, data))
+    for f in files:
+        if len(candidates) >= MAX_SHOTS_PER_TASK:
+            break
+        if f.status == "removed" or not f.filename.lower().endswith(IMAGE_EXTENSIONS):
+            continue
+        try:
+            content = repo.get_contents(f.filename, ref=ref)
+            if content.size > MAX_IMAGE_FILE_BYTES:
+                continue
+            candidates.append(("file", f.filename, content.decoded_content))
+        except (GithubException, AssertionError, ValueError):
+            continue                                  # unreadable image: skip it, never stop the sync
+    rows, seen = [], set()
+    for source, path, data in candidates:
+        features = screenshot_features(data, task_text, read_text)
+        if features is None or features["sha256"] in seen:
+            continue                                  # not an image, too small, or a duplicate
+        seen.add(features["sha256"])
+        rows.append(_make_evidence(
+            evidence_id=f"github:shot:{repo_name}#{number}:{features['sha256'][:12]}",
+            username=author, task_id=task_id, evidence_type=EvidenceType.SCREENSHOT,
+            timestamp=timestamp,
+            payload={"kind": "screenshot", "number": number, "source": source, "path": path,
+                     **features},
+            explanation="Screenshot features collected (image and text not stored)."))
     return rows
 
 
@@ -142,7 +195,12 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
             },
             explanation="GitHub issue metadata collected.",
         )
-        yield [task], [ev]
+        batch = [ev]
+        if not getattr(issue, "pull_request", None):      # a PR's screenshots are read from the PR
+            batch.extend(_screenshot_evidence(
+                repo, repo_name, number=issue.number, task_id=task_id, author=_login(issue.user),
+                timestamp=issue.created_at, title=issue.title, body=getattr(issue, "body", None)))
+        yield [task], batch
 
     pulls = repo.get_pulls(state="all", sort="created", direction="desc")
     for pull in islice(pulls, limit):
@@ -186,7 +244,12 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
                          "name": check.name, "status": check.status,
                          "conclusion": check.conclusion, "head_sha": pull.head.sha},
                 explanation="GitHub CI check result collected for the pull request."))
-        batch.extend(_document_evidence(repo, repo_name, pull, task_id, author))
+        files = _pr_files(pull)
+        batch.extend(_document_evidence(repo, repo_name, pull, task_id, author, files))
+        batch.extend(_screenshot_evidence(
+            repo, repo_name, number=pull.number, task_id=task_id, author=author,
+            timestamp=pull.created_at, title=pull.title, body=pull.body, files=files,
+            ref=pull.head.sha))
         yield [task], batch
 
 
