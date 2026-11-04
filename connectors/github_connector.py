@@ -233,7 +233,7 @@ def iter_repo_evidence(repo_name: str, token: str | None = None, limit: int = 20
                 evidence_type=EvidenceType.COLLABORATION,
                 timestamp=review.submitted_at or pull.updated_at,
                 payload={"kind": "review", "number": pull.number,
-                         "review_id": review.id, "state": review.state},
+                                                 "review_id": review.id, "state": review.state, "body_words": len((getattr(review, "body", None) or "").split()), "reviewer_is_bot": _is_bot(review.user)},
                 explanation="GitHub pull request review metadata collected."))
         for check in repo.get_commit(pull.head.sha).get_check_runs():
             batch.append(_make_evidence(

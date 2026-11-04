@@ -25,3 +25,16 @@ screenshot:
   reuse_close: 6           # perceptual-hash difference (of 64 bits) at or below = same picture
   reuse_far: 12            # at or above = a different picture
   max_shots: 3             # screenshots counted per task
+
+people:                    # person-level results (version "people-v0.1")
+  min_tasks: 3             # scored tasks needed before a work-quality number is shown
+  min_reviewed_prs: 3      # reviewed PRs needed before a contribution index is shown
+  interval: 0.8            # share of bootstrap results inside the shown range
+  bootstrap: 1000
+  review_scale: 5.0        # review points at which the contribution index reaches about 63%
+  rubber_stamp_words: 20   # a review with less text than this counts for less
+  max_difficulty_lines: 1000   # changed lines at which size difficulty is at its maximum
+  review_weights:
+    approved: 1.0
+    changes_requested: 1.2
+    commented: 0.5

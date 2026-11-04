@@ -55,3 +55,9 @@ class ApiClient:
     def set_deadline(self, task_id: str, due_at: str, reason: str) -> dict:
         return self._request("POST", "/deadline",
                              json={"task_id": task_id, "due_at": due_at, "reason": reason})
+
+    def people(self) -> dict:
+        return self._request("GET", "/summary/people")
+
+    def person_summary(self, person_id: str) -> dict:
+        return self._request("GET", f"/people/{person_id}/summary")

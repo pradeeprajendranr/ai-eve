@@ -152,3 +152,51 @@ if me["role"] == "employee":
         data = client.export(me["identity"])
         st.download_button("Download my data (JSON)", json.dumps(data, default=str, indent=2),
                            file_name="my_ai_eve_data.json", mime="application/json")
+
+if me["role"] in ("lead", "admin"):
+    st.subheader("People summary")
+    st.caption("Two separate numbers per person. Work quality is a range and is withheld when there is too "
+               "little evidence. Differences smaller than the range are not meaningful, and people are "
+               "ordered by how much evidence there is, not by result.")
+    try:
+        people = client.people()["people"]
+    except ApiError as err:
+        people = []
+        st.error(str(err))
+    if people:
+        st.dataframe(pd.DataFrame([{
+            "person": p["person_id"][:11],
+            "scored tasks": f"{p['tasks_counted']} of {p['tasks_total']}",
+            "work quality": (f"{p['work_quality']:.2f} ({p['work_interval'][0]:.2f} to {p['work_interval'][1]:.2f})"
+                             if p["work_quality"] is not None else "not enough evidence"),
+            "PRs reviewed": p["prs_reviewed"],
+            "review points": p["review_points"],
+            "team contribution": (f"{p['team_contribution']:.2f}" if p["team_contribution"] is not None
+                                  else "not enough evidence"),
+        } for p in people]), hide_index=True)
+
+if me["role"] == "employee":
+    st.subheader("My summary")
+    try:
+        mine = client.person_summary(me["identity"])
+    except ApiError as err:
+        st.info(f"No summary yet: {err}")
+    else:
+        left, right = st.columns(2)
+        if mine["work_quality"] is not None:
+            low, high = mine["work_interval"]
+            left.metric("Work quality", f"{mine['work_quality']:.2f}", f"range {low:.2f} to {high:.2f}",
+                        delta_color="off")
+        else:
+            left.metric("Work quality", "not enough evidence", mine["work_status"], delta_color="off")
+        if mine["team_contribution"] is not None:
+            right.metric("Team contribution", f"{mine['team_contribution']:.2f}",
+                         f"{mine['prs_reviewed']} PRs reviewed", delta_color="off")
+        else:
+            right.metric("Team contribution", "not enough evidence", mine["team_status"], delta_color="off")
+        if mine["breakdown"]:
+            st.caption("Which of your tasks shaped your work quality (harder, better-evidenced tasks weigh more)")
+            st.dataframe(pd.DataFrame(mine["breakdown"]), hide_index=True)
+        if mine["review_breakdown"]:
+            st.caption("Reviews you gave that counted toward team contribution")
+            st.dataframe(pd.DataFrame(mine["review_breakdown"]), hide_index=True)

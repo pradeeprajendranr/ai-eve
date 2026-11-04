@@ -12,9 +12,9 @@ APP = str(Path(__file__).resolve().parent.parent / "dashboard" / "app.py")
 
 TASKS = [
     {"task_id": "github:o/r#1", "person_id": "gh_alice0000000", "score": 0.8, "overridden": False,
-     "low_evidence": False, "profile_version": "developer-v0.2", "explanation": "Task score 0.80."},
+     "low_evidence": False, "profile_version": "developer-v0.4", "explanation": "Task score 0.80."},
     {"task_id": "github:o/r#2", "person_id": "gh_bob00000000000", "score": 0.5, "overridden": False,
-     "low_evidence": True, "profile_version": "developer-v0.2", "explanation": "[LOW EVIDENCE] thin"},
+     "low_evidence": True, "profile_version": "developer-v0.4", "explanation": "[LOW EVIDENCE] thin"},
 ]
 EVIDENCE = [{"evidence_type": "code", "payload": {"kind": "pull_request", "state": "closed"},
              "timestamp": "2026-10-01T00:00:00", "person_id": "gh_alice0000000"}]
@@ -56,6 +56,23 @@ def fake_client(role):
         def set_deadline(self, task_id, due_at, reason):
             calls["deadline"].append((task_id, due_at, reason))
             return {}
+
+        def people(self):
+            return {"people": [
+                {"person_id": "gh_alice0000000", "tasks_counted": 4, "tasks_total": 5,
+                 "work_quality": 0.78, "work_interval": [0.64, 0.9], "prs_reviewed": 1,
+                 "review_points": 1.2, "team_contribution": None},
+                {"person_id": "gh_bob00000000000", "tasks_counted": 1, "tasks_total": 1,
+                 "work_quality": None, "work_interval": None, "prs_reviewed": 6,
+                 "review_points": 7.5, "team_contribution": 0.78}]}
+
+        def person_summary(self, person_id):
+            return {"person_id": person_id, "work_quality": 0.78, "work_interval": [0.64, 0.9],
+                    "work_status": "ok", "team_contribution": None,
+                    "team_status": "not enough evidence (1 of 3 reviewed PRs needed)", "prs_reviewed": 1,
+                    "breakdown": [{"task_id": "github:o/r#1", "score": 0.8, "difficulty": 1.2,
+                                   "confidence": 0.9, "weight_share": 1.0}],
+                    "review_breakdown": []}
 
     return Fake, calls
 
@@ -106,3 +123,19 @@ def test_employee_has_no_manager_forms_but_has_data_export(monkeypatch):
     subs = [s.value for s in at.subheader]
     assert "Manager override" not in subs and "Set a deadline" not in subs
     assert "My data" in subs
+
+
+def test_lead_sees_the_people_table_with_ranges_and_withheld_numbers(monkeypatch):
+    at, _ = run_app(monkeypatch, "lead")
+    assert "People summary" in [s.value for s in at.subheader]
+    table = next(d.value for d in at.dataframe if "work quality" in d.value.columns)
+    assert list(table["work quality"]) == ["0.78 (0.64 to 0.90)", "not enough evidence"]
+    assert list(table["team contribution"]) == ["not enough evidence", "0.78"]
+
+
+def test_employee_sees_their_own_summary_with_the_reasons(monkeypatch):
+    at, _ = run_app(monkeypatch, "employee")
+    assert "My summary" in [s.value for s in at.subheader]
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Work quality"] == "0.78" and metrics["Team contribution"] == "not enough evidence"
+    assert any("weight_share" in d.value.columns for d in at.dataframe)

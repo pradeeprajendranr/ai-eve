@@ -272,3 +272,30 @@ def set_deadline(body: DeadlineRequest, session=Depends(get_session),
         raise HTTPException(404 if "Unknown task" in str(err) else 400, str(err))
     due = task_deadlines.get_deadline(session, body.task_id)
     return {"task_id": body.task_id, "due_at": due.isoformat() if due else None}
+
+
+
+def _people_report(session):
+    from scoring import people_report              # imported here so this block is self-contained
+    return people_report.build_report(session)
+
+
+@app.get("/summary/people")
+def people_summary(session=Depends(get_session),
+                   who: Principal = Depends(require("lead", "admin"))):
+    """Everyone's two numbers (work quality and team contribution). Leads and admins only.
+    The per-task breakdowns are left out here; ask for one person to see them."""
+    rows = [{k: v for k, v in p.items() if k not in ("breakdown", "review_breakdown")}
+            for p in _people_report(session)]
+    return {"people": rows, "version": "people-v0.1"}
+
+
+@app.get("/people/{person_id}/summary")
+def person_summary(person_id: str, session=Depends(get_session),
+                   who: Principal = Depends(get_principal)):
+    """One person's two numbers with the breakdown behind each. Employees: only their own."""
+    _check_owner(who, person_id)
+    for person in _people_report(session):
+        if person["person_id"] == person_id:
+            return {**person, "version": "people-v0.1"}
+    raise HTTPException(404, "No summary for this person.")
