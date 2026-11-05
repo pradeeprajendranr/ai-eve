@@ -38,3 +38,6 @@ people:                    # person-level results (version "people-v0.1")
     approved: 1.0
     changes_requested: 1.2
     commented: 0.5
+
+privacy:
+  retention_days: 365   # evidence older than this is removed by scripts/retention.py

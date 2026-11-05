@@ -15,6 +15,7 @@ import hashlib
 import math
 import random
 import re
+from privacy.pseudonyms import ghost_id
 
 DEFAULTS = {
     "min_tasks": 3,                  # scored tasks needed before a work-quality number is shown
@@ -26,7 +27,7 @@ DEFAULTS = {
     "rubber_stamp_words": 20,        # a review with less text than this counts for less
     "max_difficulty_lines": 1000,    # changed lines at which size difficulty is at its maximum
 }
-GHOST_ID = "gh_" + hashlib.sha256(b"ghost").hexdigest()     # deleted accounts: not a person
+GHOST_ID = ghost_id()                                       # deleted accounts: not a person
 _CONFIDENCE = re.compile(r"evidence confidence (\d+(?:\.\d+)?)")
 
 

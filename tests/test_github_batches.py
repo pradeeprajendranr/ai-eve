@@ -74,6 +74,7 @@ def test_cli_main_saves_each_batch(monkeypatch, capsys):
     session_cm = MagicMock()
     session_cm.__enter__.return_value = session
     monkeypatch.setattr(github_sync, "SessionLocal", lambda: session_cm)
+    monkeypatch.setattr(github_sync, "check_scheme", lambda session: None)
     monkeypatch.setattr(sys, "argv", ["github_sync.py", "o/r", "--limit", "3"])
 
     github_sync.main()

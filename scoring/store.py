@@ -7,7 +7,7 @@ A manager override is its own row; the computed score is never overwritten.
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, MetaData, Table, delete, insert, select
+from sqlalchemy import JSON, MetaData, Table, delete, insert, select, update
 
 OVERRIDE_VERSION = "manager-override"
 
@@ -48,6 +48,11 @@ def save_task_score(session, task_id: str, person_id: str, result: dict) -> bool
         task_id=task_id, person_id=person_id, score=result["score"],
         explanation=explanation, profile_version=result["profile_version"],
         created_at=_now()))
+    # A manager override belongs to the task's owner. Keep it linked if the owner's ID changes
+    # (for example after the pseudonym rebuild), so the person still sees their confirmed score.
+    session.execute(update(scores).where(
+        scores.c.task_id == task_id, scores.c.profile_version == OVERRIDE_VERSION,
+        scores.c.person_id != person_id).values(person_id=person_id))
     return True
 
 

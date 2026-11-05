@@ -12,6 +12,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from db.database import SessionLocal
 from db.models import EvidenceRecord, Person, Task
 from connectors.github_connector import iter_repo_evidence
+from privacy.pseudonyms import is_salted
+from privacy.scheme import SchemeMismatch, check_scheme
+
 
 def save_collection(tasks: list[dict], evidence: list, session) -> int:
     """Persist tasks, pseudonymous people, and evidence; return evidence count."""
@@ -42,6 +45,7 @@ def save_collection(tasks: list[dict], evidence: list, session) -> int:
     session.commit()
     return len(evidence)
 
+
 def main() -> None:
     """Collect one repository in small batches and save each batch immediately."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -52,12 +56,20 @@ def main() -> None:
 
     total_tasks = total_evidence = 0
     with SessionLocal() as session:
+        try:
+            check_scheme(session)                       # never mix pseudonym schemes in one database
+        except SchemeMismatch as err:
+            raise SystemExit(f"STOP: {err}")
+        if not is_salted():
+            print("WARNING: AIEVE_PSEUDONYM_SALT is not set. Person IDs are plain hashes of usernames "
+                  "and can be reversed by guessing usernames. See the privacy notes before sharing any data.")
         for tasks, evidence in iter_repo_evidence(args.repo, limit=args.limit):
             save_collection(tasks, evidence, session)   # saved now, so Ctrl+C keeps progress
             total_tasks += len(tasks)
             total_evidence += len(evidence)
             print(f"  saved so far: {total_tasks} tasks, {total_evidence} evidence", flush=True)
     print(f"Done: {total_tasks} tasks and {total_evidence} evidence records for {args.repo}.")
+
 
 if __name__ == "__main__":
     main()

@@ -21,7 +21,7 @@ from schema.evidence import Evidence, EvidenceType
 from textkit.features import build_features, task_features
 from textkit.imagekit import screenshot_features
 from textkit.ocr import read_text
-
+from privacy.pseudonyms import person_id_for_username  # noqa: F401 (also imported by tests)
 load_dotenv(PROJECT_ROOT / ".env")
 
 # "closes #12", "fixes #7", "resolved #3" in a PR description = linked to a task
@@ -36,10 +36,7 @@ MAX_SHOTS_PER_TASK = 5
 MAX_IMAGE_FILE_BYTES = 1_000_000      # the contents API only returns files up to about 1 MB
 
 
-def person_id_for_username(username: str) -> str:
-    """Return a stable pseudonymous identifier without storing the username."""
-    normalized = username.casefold().encode("utf-8")
-    return "gh_" + hashlib.sha256(normalized).hexdigest()
+
 
 
 def task_id_for_issue(repo_name: str, issue_number: int) -> str:
