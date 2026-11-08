@@ -2,22 +2,25 @@
 
 Run from the project root:  python -m uvicorn api.main:app --reload
 Keys live in .env as  AIEVE_API_KEYS=key:role:identity,key:role:identity
-Roles: employee (own data only), lead (all data + overrides), admin (everything + deletion).
+Roles: employee (own data only), lead (their team's data + overrides; everyone if no teams file),
+admin (everything + deletion).
 """
 
 import json
+import logging
 import os
-import secrets
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, Security
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
-from sqlalchemy import MetaData, Table, delete, select
+from sqlalchemy import MetaData, Table, delete, or_, select
 
+from api import teams
+from api.security import FailureLimiter, key_matches
 from db.database import SessionLocal
 from scoring import store, task_deadlines
 
@@ -25,6 +28,8 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 ROLES = {"employee", "lead", "admin"}
 app = FastAPI(title="AI-EVE", version="0.1")
+limiter = FailureLimiter()               # too many wrong keys from one client: refused for a while
+log = logging.getLogger("aieve.api")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -44,11 +49,18 @@ def _load_keys() -> dict:
     return keys
 
 
-def get_principal(api_key: str | None = Security(api_key_header)) -> Principal:
+def get_principal(request: Request, api_key: str | None = Security(api_key_header)) -> Principal:
+    client = request.client.host if request.client else "unknown"
+    if limiter.blocked(client):
+        raise HTTPException(429, "Too many wrong keys from this address. Try again in a few minutes.")
     if api_key:
         for key, principal in _load_keys().items():
-            if secrets.compare_digest(key.encode(), api_key.encode()):
+            if key_matches(key, api_key):
+                limiter.record_success(client)
                 return principal
+        limiter.record_failure(client)                  # a key was presented and it was wrong
+        if limiter.blocked(client):
+            log.warning("API key lockout for %s after repeated wrong keys", client)
     raise HTTPException(401, "Missing or invalid API key.")
 
 
@@ -78,10 +90,51 @@ def _decode(value):
     return value
 
 
+def _scope(who: Principal):
+    """The person IDs this caller may see, or None for no restriction (admins; leads when there
+    is no teams file)."""
+    return teams.lead_scope(who.identity) if who.role == "lead" else None
+
+
 def _check_owner(who: Principal, person_id: str):
-    """Employees may only see their own data."""
+    """Employees may only see their own data; scoped leads only their team's."""
     if who.role == "employee" and who.identity != person_id:
         raise HTTPException(403, "You can only access your own data.")
+    scope = _scope(who)
+    if scope is not None and person_id not in scope:
+        raise HTTPException(403, "That person is not in your team.")
+
+
+def _owner_rows(session, task_id=None):
+    """(task_id, person_id, id) of the rows that name a task's owner: its PR row, else its issue row.
+    These rows are recognised by their id prefix, which the GitHub connector always uses."""
+    ev = _table(session, "evidence")
+    query = select(ev.c.task_id, ev.c.person_id, ev.c.id).where(
+        or_(ev.c.id.like("github:pull:%"), ev.c.id.like("github:issue:%")))
+    if task_id is not None:
+        query = query.where(ev.c.task_id == task_id)
+    return session.execute(query).all()
+
+
+def _owners(session, task_id=None) -> dict:
+    owners = {}
+    for prefix in ("github:issue:", "github:pull:"):          # PR rows are read last, so they win
+        for task, person, row_id in _owner_rows(session, task_id):
+            if row_id.startswith(prefix):
+                owners[task] = person
+    return owners
+
+
+def _check_task_scope(session, who: Principal, task_id: str):
+    """A scoped lead may only touch tasks owned by their team. Tasks whose owner is unknown are
+    refused too (the answer is the same for tasks that do not exist)."""
+    scope = _scope(who)
+    if scope is None:
+        return
+    score = store.get_effective_score(session, task_id)
+    owner = score["person_id"] if score else _owners(session, task_id).get(task_id)
+    if owner is None or owner not in scope:
+        raise HTTPException(403, "That task is not in your team.")
 
 
 def _evidence_dict(r) -> dict:
@@ -89,6 +142,8 @@ def _evidence_dict(r) -> dict:
     d["payload"] = _decode(d.get("payload"))
     d["evidence_type"] = getattr(d.get("evidence_type"), "value", d.get("evidence_type"))
     return d
+
+
 def _best_per_task(rows) -> list:
     """rows newest first: one row per task, a manager override beating computed rows."""
     best = {}
@@ -102,9 +157,11 @@ def _best_per_task(rows) -> list:
              "low_evidence": (r["explanation"] or "").startswith("[LOW EVIDENCE]")}
             for r in best.values()]
 
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
 
 @app.get("/me")
 def me(who: Principal = Depends(get_principal)):
@@ -114,13 +171,18 @@ def me(who: Principal = Depends(get_principal)):
 
 @app.get("/scores")
 def list_scores(session=Depends(get_session), who: Principal = Depends(get_principal)):
-    """Effective score per task. Employees get their own tasks only."""
+    """Effective score per task. Employees get their own tasks only; scoped leads their team's."""
     sc = _table(session, "scores")
     query = select(sc).order_by(sc.c.created_at.desc(), sc.c.id.desc())
     if who.role == "employee":
         query = query.where(sc.c.person_id == who.identity)
     tasks = _best_per_task(session.execute(query).mappings().all())
+    scope = _scope(who)
+    if scope is not None:
+        tasks = [t for t in tasks if t["person_id"] in scope]
     return {"count": len(tasks), "tasks": tasks}
+
+
 @app.get("/score")
 def get_score(task_id: str = Query(..., description="e.g. github:pallets/click#3877"),
               session=Depends(get_session), who: Principal = Depends(get_principal)):
@@ -142,6 +204,8 @@ def get_evidence(task_id: str = Query(...), session=Depends(get_session),
         _check_owner(who, score["person_id"])
     elif who.role == "employee":
         raise HTTPException(403, "You can only access your own data.")
+    else:
+        _check_task_scope(session, who, task_id)
     ev = _table(session, "evidence")
     rows = session.execute(
         select(ev).where(ev.c.task_id == task_id).order_by(ev.c.timestamp)).mappings().all()
@@ -159,12 +223,10 @@ def person_scores(person_id: str, session=Depends(get_session),
     rows = session.execute(
         select(sc).where(sc.c.person_id == person_id)
         .order_by(sc.c.created_at.desc(), sc.c.id.desc())).mappings().all()
-        
     if not rows:
         raise HTTPException(404, "No scores for this person.")
     tasks = _best_per_task(rows)
     return {"person_id": person_id, "task_count": len(tasks), "tasks": tasks}
-
 
 
 class OverrideRequest(BaseModel):
@@ -177,6 +239,7 @@ class OverrideRequest(BaseModel):
 def override(body: OverrideRequest, session=Depends(get_session),
              who: Principal = Depends(require("lead", "admin"))):
     """Leads and admins only. The actor comes from the API key, never from the request."""
+    _check_task_scope(session, who, body.task_id)
     try:
         store.override_score(session, body.task_id, body.score, body.reason, who.identity)
     except ValueError as err:
@@ -224,13 +287,6 @@ def delete_person(person_id: str, session=Depends(get_session),
     session.commit()
     return {"person_id": person_id, "deleted": counts}
 
-from fastapi.responses import RedirectResponse
-
-@app.get("/", include_in_schema=False)
-def root():
-    return RedirectResponse("/docs")
-
-
 
 class DeadlineRequest(BaseModel):
     task_id: str
@@ -241,8 +297,14 @@ class DeadlineRequest(BaseModel):
 @app.get("/tasks")
 def list_all_tasks(session=Depends(get_session),
                    who: Principal = Depends(require("lead", "admin"))):
-    """Every task with its manager-set deadline (used by the dashboard's deadline form)."""
-    return {"tasks": task_deadlines.list_tasks(session)}
+    """Every task with its manager-set deadline (used by the dashboard's deadline form).
+    Scoped leads see only their team's tasks."""
+    rows = task_deadlines.list_tasks(session)
+    scope = _scope(who)
+    if scope is not None:
+        owners = _owners(session)
+        rows = [r for r in rows if owners.get(r["task_id"]) in scope]
+    return {"tasks": rows}
 
 
 @app.get("/deadline")
@@ -257,6 +319,8 @@ def read_deadline(task_id: str = Query(...), session=Depends(get_session),
             raise HTTPException(403, "You can only access your own data.")
     elif not task_deadlines.task_exists(session, task_id):
         raise HTTPException(404, "Unknown task.")
+    else:
+        _check_task_scope(session, who, task_id)
     due = task_deadlines.get_deadline(session, task_id)
     return {"task_id": task_id, "due_at": due.isoformat() if due else None}
 
@@ -265,6 +329,7 @@ def read_deadline(task_id: str = Query(...), session=Depends(get_session),
 def set_deadline(body: DeadlineRequest, session=Depends(get_session),
                  who: Principal = Depends(require("lead", "admin"))):
     """Leads and admins only. The change, with its reason, is written to the audit log."""
+    _check_task_scope(session, who, body.task_id)
     try:
         task_deadlines.set_deadline(session, body.task_id, body.due_at, body.reason, who.identity)
     except ValueError as err:
@@ -272,7 +337,6 @@ def set_deadline(body: DeadlineRequest, session=Depends(get_session),
         raise HTTPException(404 if "Unknown task" in str(err) else 400, str(err))
     due = task_deadlines.get_deadline(session, body.task_id)
     return {"task_id": body.task_id, "due_at": due.isoformat() if due else None}
-
 
 
 def _people_report(session):
@@ -285,8 +349,9 @@ def people_summary(session=Depends(get_session),
                    who: Principal = Depends(require("lead", "admin"))):
     """Everyone's two numbers (work quality and team contribution). Leads and admins only.
     The per-task breakdowns are left out here; ask for one person to see them."""
+    scope = _scope(who)
     rows = [{k: v for k, v in p.items() if k not in ("breakdown", "review_breakdown")}
-            for p in _people_report(session)]
+            for p in _people_report(session) if scope is None or p["person_id"] in scope]
     return {"people": rows, "version": "people-v0.1"}
 
 

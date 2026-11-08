@@ -61,3 +61,26 @@ def purge(session, cutoff: datetime, apply: bool = False, actor: str = "system")
     store._audit(session, audit, actor, "retention_purge", "all", counts)
     session.commit()
     return counts
+
+
+
+def purge_audit(session, cutoff: datetime, apply: bool = False, actor: str = "system") -> dict:
+    """The audit log's own, longer retention. Removes audit rows older than the cutoff, EXCEPT the
+    latest pseudonym-scheme record (the guard needs it). Dry run by default.
+    Note: reasons typed into overrides and deadline changes are free text; keep them free of names."""
+    conn, metadata = session.connection(), MetaData()
+    audit = Table("audit_log", metadata, autoload_with=conn)
+    latest_scheme = session.execute(select(audit.c.id).where(audit.c.action == "pseudonym_scheme")
+                                    .order_by(audit.c.id.desc()).limit(1)).scalar()
+    condition = audit.c.timestamp < cutoff
+    if latest_scheme is not None:
+        condition = condition & (audit.c.id != latest_scheme)
+    expired = session.execute(select(audit.c.id).where(condition)).all()
+    counts = {"audit_rows": len(expired), "cutoff": cutoff.isoformat(), "applied": apply}
+    if not apply or not expired:
+        return counts
+    for chunk in _chunks([r[0] for r in expired]):
+        session.execute(delete(audit).where(audit.c.id.in_(chunk)))
+    store._audit(session, audit, actor, "audit_purge", "all", counts)   # the purge itself is logged
+    session.commit()
+    return counts

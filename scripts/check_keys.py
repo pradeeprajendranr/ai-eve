@@ -18,6 +18,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 from sqlalchemy import text
 
+from api.security import HASH_PREFIX
 from db.database import SessionLocal
 from privacy.pseudonyms import is_salted
 
@@ -37,11 +38,17 @@ def main() -> int:
                 problems += 1
                 continue
             key, role, identity = parts
-            line = (f"entry {i}: key starts '{key[:4]}', length {len(key)}, role '{role}', "
-                    f"identity '{identity[:12]}...'")
-            if len(key) < 20:
-                line += "  <-- key is too short (a placeholder?)"
-                problems += 1
+            if key.startswith(HASH_PREFIX):
+                line = f"entry {i}: key is HASHED, role '{role}', identity '{identity[:12]}...'"
+                if len(key) != len(HASH_PREFIX) + 64:
+                    line += "  <-- hash has the wrong length"
+                    problems += 1
+            else:
+                line = (f"entry {i}: key starts '{key[:4]}', length {len(key)}, role '{role}', "
+                        f"identity '{identity[:12]}...'  (plain)")
+                if len(key) < 20:
+                    line += "  <-- key is too short (a placeholder?)"
+                    problems += 1
             if role == "employee":
                 rows = session.execute(text("SELECT COUNT(*) FROM evidence WHERE person_id = :p"),
                                        {"p": identity}).scalar()

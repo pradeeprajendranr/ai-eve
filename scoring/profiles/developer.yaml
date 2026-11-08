@@ -40,4 +40,5 @@ people:                    # person-level results (version "people-v0.1")
     commented: 0.5
 
 privacy:
-  retention_days: 365   # evidence older than this is removed by scripts/retention.py
+  retention_days: 365 
+  audit_retention_days: 1095   # audit-log rows older than this are removed by scripts/retention.py --audit  # evidence older than this is removed by scripts/retention.py

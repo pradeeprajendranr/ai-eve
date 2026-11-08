@@ -1,0 +1,17 @@
+# Which people each team lead may see. Copy this file to config/teams.yaml and edit it.
+# config/teams.yaml lists GitHub usernames, so it is personal data: it is NOT committed to Git.
+#
+# - leads:   the identity part of each lead's API key (the name you chose in AIEVE_API_KEYS,
+#            for example "lead_1" in  <key>:lead:lead_1 ).
+# - members: GitHub usernames. They are converted to pseudonymous IDs (using the secret salt)
+#            when the file is loaded, so the database itself never holds these names.
+#
+# With no config/teams.yaml, every lead sees everyone. WITH the file, a lead who is not listed
+# under any team sees nobody. Admins always see everyone.
+teams:
+  backend:
+    leads: [lead_1]
+    members: [octocat, monalisa]
+  frontend:
+    leads: [lead_2]
+    members: [hubot]
