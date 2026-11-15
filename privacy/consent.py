@@ -71,7 +71,7 @@ def grant(session, person_id: str, source: str, scope: str, actor: str,
         person_id=person_id, source=source, scope=scope, granted_at=when,
         revoked_at=None, granted_by=actor))
     _audit(session, audit, actor, "consent.grant", person_id,
-           {"source": source, "scope": scope})
+           {"source": source, "scope": scope, "effective_from": when.isoformat()})
     return result.inserted_primary_key[0]
 
 

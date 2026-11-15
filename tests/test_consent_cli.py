@@ -55,3 +55,24 @@ def test_cli_grant_list_revoke_delete_flow(factory, capsys):
 def test_cli_rejects_unknown_source(factory):
     with pytest.raises(SystemExit):
         cli.main(["grant", "Alice", "whatsapp", "chat_metadata"], factory)
+
+
+def test_cli_grant_since_covers_past_activity_and_is_audited(factory, capsys):
+    from datetime import datetime
+    assert cli.main(["grant", "Alice", "meeting_import", "action_items",
+                     "--since", "2026-10-01"], factory) == 0
+    assert "covering activity from 2026-10-01" in capsys.readouterr().out
+    pid = person_id_for_username("Alice")
+    with factory() as s:
+        assert consent.has_consent(s, pid, "meeting_import", "action_items",
+                                   at=datetime(2026, 10, 5))
+        assert not consent.has_consent(s, pid, "meeting_import", "action_items",
+                                       at=datetime(2026, 9, 30))
+        details = s.connection().exec_driver_sql("SELECT details FROM audit_log").all()[0][0]
+        assert "2026-10-01" in details
+
+
+def test_cli_rejects_a_badly_formatted_since_date(factory):
+    with pytest.raises(SystemExit):
+        cli.main(["grant", "Alice", "meeting_import", "action_items", "--since", "yesterday"],
+                 factory)

@@ -4,8 +4,7 @@ import json
 from collections import defaultdict
 
 from sqlalchemy import MetaData, Table, select
-
-from scoring import store
+from scoring import engagement, store
 from scoring.engine import load_profile
 from scoring.people import parse_confidence, settings, summarize_people, task_difficulty
 
@@ -60,4 +59,4 @@ def build_report(session, cfg: dict = None) -> list:
                          "reviewer_is_bot": p.get("reviewer_is_bot")}
                         for pid, p in rows if p.get("kind") == "review"],
         })
-    return summarize_people(scored, reviewed, cfg)
+    return engagement.attach(session, summarize_people(scored, reviewed, cfg), cfg)

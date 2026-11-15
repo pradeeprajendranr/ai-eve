@@ -78,6 +78,8 @@ def main() -> None:
         saved = 0
         print(f"{'task':34} {'owner':12} {'score':>6} {'conf':>6}  flag")
         for task_id, rows in sorted(by_task.items()):
+            if task_id.startswith("meeting:"):
+                continue
             payloads = [p for _, p in rows]
             if is_bot_task(rows):
                 print(f"{task_id[:34]:34} {'bot':12} {'skip':>6}")

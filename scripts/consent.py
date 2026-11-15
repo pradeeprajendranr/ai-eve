@@ -2,6 +2,7 @@
 
 Usage (PowerShell, from the project folder, venv active):
   python scripts/consent.py grant  alice github_comments chat_metadata
+  python scripts/consent.py grant  alice meeting_import action_items --since 2026-10-01
   python scripts/consent.py revoke alice github_comments
   python scripts/consent.py delete alice github_comments            (dry run)
   python scripts/consent.py delete alice github_comments --apply
@@ -13,6 +14,7 @@ pseudonym straight away; the username is never written to the database.
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     grant.add_argument("username")
     grant.add_argument("source", choices=consent.SOURCES)
     grant.add_argument("scope", choices=consent.SCOPES)
+    grant.add_argument("--since", type=lambda v: datetime.strptime(v, "%Y-%m-%d"),
+                       help="YYYY-MM-DD. Consent also covers activity from this date, "
+                            "only when the person has agreed to that. Default: from now.")
     revoke = sub.add_parser("revoke")
     revoke.add_argument("username")
     revoke.add_argument("source", choices=consent.SOURCES)
@@ -62,9 +67,10 @@ def main(argv=None, session_factory=None) -> int:
             return 0
         pid = person_id_for_username(args.username)
         if args.command == "grant":
-            cid = consent.grant(session, pid, args.source, args.scope, ACTOR)
+            cid = consent.grant(session, pid, args.source, args.scope, ACTOR, now=args.since)
             session.commit()
-            print(f"Consent recorded (id {cid}) for {pid[:14]}...: {args.source} / {args.scope}")
+            print(f"Consent recorded (id {cid}) for {pid[:14]}...: {args.source} / {args.scope}"
+                  + (f", covering activity from {args.since.date()}" if args.since else ""))
         elif args.command == "revoke":
             n = consent.revoke(session, pid, args.source, args.scope, ACTOR)
             session.commit()
