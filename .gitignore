@@ -5,3 +5,7 @@ __pycache__
 .pytest_cache
 *.bak-*
 config/teams.yaml
+
+# Evaluation study files (private)
+evaluation/sheets/
+evaluation/snapshots/
