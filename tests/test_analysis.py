@@ -16,6 +16,7 @@ from scripts import make_rehearsal as rehearsal
 EVIDENCE_SQL = ("CREATE TABLE evidence (id VARCHAR PRIMARY KEY, person_id VARCHAR, task_id VARCHAR, "
                 "evidence_type VARCHAR, source VARCHAR, timestamp DATETIME, payload TEXT, "
                 "verification FLOAT, confidence FLOAT, explanation TEXT)")
+TASKS_SQL = "CREATE TABLE tasks (task_id VARCHAR PRIMARY KEY, title VARCHAR, description VARCHAR, deadline DATETIME)"
 SCORES_SQL = ("CREATE TABLE scores (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id VARCHAR, "
               "person_id VARCHAR, score FLOAT, explanation TEXT, profile_version VARCHAR, "
               "created_at DATETIME)")
@@ -47,6 +48,7 @@ class World:
         with engine.begin() as c:
             c.exec_driver_sql(EVIDENCE_SQL)
             c.exec_driver_sql(SCORES_SQL)
+            c.exec_driver_sql(TASKS_SQL)
             for repo in ("o/a", "o/b", "o/c"):
                 for i in range(1, n // 3 + 1):
                     task = f"github:{repo}#{i}"
@@ -283,3 +285,36 @@ def test_rehearsal_copy_is_labelled_locked_and_leaves_the_real_draw_untouched(tm
     text = an.summarize(r)
     assert text.startswith("*** REHEARSAL ON SYNTHETIC DATA")
     assert not r["H1"]["supported"]            # fake ratings are unrelated to AI-EVE scores here
+
+
+# ------------------------------------------------------------- baseline B4 (extra baselines)
+
+def test_an_extra_baseline_that_tracks_the_ratings_becomes_the_best_baseline_and_blocks_h2(good):
+    key = {task: good.q[task] for task in good.q}
+    near_perfect = {task: q + 0.001 * i for i, (task, q) in enumerate(key.items())}   # almost the truth
+    with good.conn() as conn:
+        r = an.analyze(good.draw, good.returned, conn, seed=11, n_boot=300,
+                       extra_baselines={"B4_unweighted_checklist": near_perfect})
+    h2 = r["H2"]
+    assert "B4_unweighted_checklist" in h2["baselines"] and h2["best_baseline"] == "B4_unweighted_checklist"
+    assert h2["baselines"]["B4_unweighted_checklist"]["description"].startswith("mean of AI-EVE")
+    assert not h2["supported"]                           # a competitor this good cannot be beaten
+
+
+def test_missing_extra_baseline_values_count_as_zero_not_as_a_crash(good):
+    with good.conn() as conn:
+        r = an.analyze(good.draw, good.returned, conn, seed=11, n_boot=200,
+                       extra_baselines={"B4_unweighted_checklist": {}})     # nothing scorable at all
+    assert r["H2"]["baselines"]["B4_unweighted_checklist"]["rho"] is None    # constant -> undefined, ignored
+    assert r["H2"]["best_baseline"] in an.BASELINES
+
+
+def test_without_extra_baselines_results_are_unchanged(good):
+    assert set(run(good)["H2"]["baselines"]) == set(an.BASELINES)
+
+
+def test_the_analyze_script_computes_b4_through_the_real_pipeline(good, capsys):
+    args = [str(good.draw), "--db", str(good.db), "--seed", "11", "--resamples", "150"]
+    assert cli.main(args) == 0
+    result = json.loads((good.draw / "analysis_result.json").read_text())
+    assert set(result["H2"]["baselines"]) == set(an.BASELINES) | {"B4_unweighted_checklist"}

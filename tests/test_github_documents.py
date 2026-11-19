@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 
-import pytest
 from github import GithubException
 
 from connectors import github_connector as gc

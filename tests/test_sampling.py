@@ -1,5 +1,4 @@
 import csv
-import hashlib
 import json
 from collections import Counter
 

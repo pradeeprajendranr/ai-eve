@@ -2,11 +2,10 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from privacy.retention import purge
-from scoring import store
 
 NOW = datetime(2026, 11, 1)
 CUTOFF = NOW - timedelta(days=365)

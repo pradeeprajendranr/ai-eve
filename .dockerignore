@@ -1,0 +1,26 @@
+# Never put these in an image
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.bak-*
+config/teams.yaml
+evaluation/snapshots/
+evaluation/sheets/
+demo/
+
+# Local tooling and caches
+.git/
+.github/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.idea/
+.vscode/
+*.log

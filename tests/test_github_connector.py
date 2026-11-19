@@ -1,13 +1,11 @@
 from datetime import datetime, timezone
-from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from connectors.github_connector import (
-    collect_repo_evidence,
     get_github_client,
     person_id_for_username,
     task_id_for_issue,

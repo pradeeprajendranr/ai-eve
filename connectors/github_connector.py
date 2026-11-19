@@ -4,7 +4,6 @@ import hashlib
 import os
 import re
 import sys
-from datetime import datetime
 from itertools import islice
 from pathlib import Path
 

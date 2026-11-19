@@ -141,7 +141,7 @@ def lock(returned_dir, labels, name="ratings_locked.json") -> dict:
     if target.exists():
         raise FileExistsError(f"{target} already exists. A lock is never overwritten.")
     record = {"locked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "files": {f"rater_{l}.csv": sha256(Path(returned_dir) / f"rater_{l}.csv")
-                        for l in labels}}
+              "files": {f"rater_{label}.csv": sha256(Path(returned_dir) / f"rater_{label}.csv")
+                        for label in labels}}
     target.write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record

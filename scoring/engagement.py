@@ -18,7 +18,6 @@ a self-reported "done" counts less than a verified one.
 
 import json
 import math
-from datetime import datetime, timezone
 
 from sqlalchemy import MetaData, Table, inspect, select
 

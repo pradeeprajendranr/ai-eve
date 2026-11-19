@@ -1,0 +1,2 @@
+# Optional: PostgreSQL driver. Use DATABASE_URL=postgresql+psycopg://user:password@host:5432/dbname
+psycopg[binary]==3.3.9

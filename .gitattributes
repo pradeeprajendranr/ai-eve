@@ -1,0 +1,14 @@
+# Line endings: LF in the repository and on checkout, so shell scripts and Docker builds work
+# on Windows too. PowerShell scripts keep Windows line endings.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+*.db binary

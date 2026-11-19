@@ -1,0 +1,36 @@
+# Example: HTTPS reverse proxy in front of AI-EVE using Caddy (automatic certificates).
+# Replace the two host names with ones you control that point at this server, and the email.
+# Keep AI-EVE's own ports bound to 127.0.0.1 (the default in docker-compose.yml).
+#
+# Option A: Caddy runs on the host, next to Docker:   caddy run --config deploy/Caddyfile.example
+# Option B: Caddy runs as another compose service on the same network; then replace
+#           127.0.0.1:8000 with api:8000 and 127.0.0.1:8501 with dashboard:8501.
+
+{
+	email admin@example.org
+}
+
+api.example.org {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:8000
+}
+
+app.example.org {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	# Streamlit uses WebSockets; Caddy proxies them automatically.
+	reverse_proxy 127.0.0.1:8501
+}
+
+# In the dashboard's "API address" box, use https://api.example.org (or set AIEVE_API_URL).

@@ -1,0 +1,153 @@
+# Continuous integration: lint, tests, dependency audit, secret scan, Docker build and smoke test.
+# No secrets are needed: the tests use fakes, and nothing here calls GitHub or any paid service.
+# Actions are pinned to full commit SHAs (the version is in the comment); Dependabot keeps them current.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install ruff (version pinned in requirements-dev.txt)
+        run: pip install "$(grep -E '^ruff==' requirements-dev.txt)"
+      - run: ruff check .
+
+  test:
+    name: Tests (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q -p no:cacheprovider
+
+  audit:
+    name: Dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pip-audit (version pinned in requirements-dev.txt)
+        run: pip install "$(grep -E '^pip-audit==' requirements-dev.txt)"
+      # Checks exactly the pinned versions in requirements.txt against known vulnerabilities.
+      - run: pip-audit -r requirements.txt --no-deps --disable-pip
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0              # the whole history, not just the latest commit
+          persist-credentials: false
+      # Free for personal accounts. Organisation accounts need a GITLEAKS_LICENSE secret.
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      # An empty configuration file is enough to start the services; real values live in your own .env.
+      - run: cp .env.example .env
+      - name: Run the test suite inside the image
+        run: |
+          docker build --target test -t ai-eve:test .
+          docker run --rm ai-eve:test
+      - name: Build and start the services
+        run: |
+          docker compose build
+          docker compose up -d
+      - name: Wait until both services are healthy
+        run: |
+          for service in api dashboard; do
+            id="$(docker compose ps -q "$service")"
+            for i in $(seq 1 60); do
+              status="$(docker inspect --format '{{.State.Health.Status}}' "$id")"
+              [ "$status" = "healthy" ] && break
+              sleep 3
+            done
+            echo "$service: $status"
+            [ "$status" = "healthy" ] || { docker compose logs "$service" | tail -n 50; exit 1; }
+          done
+      - name: Health endpoints answer
+        run: |
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8501/_stcore/health
+      - name: No secrets or databases inside the image
+        run: |
+          docker run --rm --entrypoint sh ai-eve:local -c 'test ! -f /app/.env && ! ls /app/*.db >/dev/null 2>&1'
+      - if: always()
+        run: docker compose down -v
+
+  postgres:
+    name: Migrations on PostgreSQL (optional)
+    runs-on: ubuntu-latest
+    continue-on-error: true           # reports SQLite-only code; does not fail the build
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aieve
+          POSTGRES_USER: aieve
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aieve -d aieve"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-postgres.txt
+      - run: alembic upgrade head
+        env:
+          DATABASE_URL: postgresql+psycopg://aieve:ci-only-password@localhost:5432/aieve

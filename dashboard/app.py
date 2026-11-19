@@ -4,6 +4,7 @@ Run (with the API already running):  python -m streamlit run dashboard/app.py
 """
 
 import json
+import os
 import sys
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
@@ -27,7 +28,7 @@ if "flash" in st.session_state:                       # message kept across a re
 
 with st.sidebar:
     st.header("Connection")
-    base_url = st.text_input("API address", "http://127.0.0.1:8000")
+    base_url = st.text_input("API address", os.getenv("AIEVE_API_URL", "http://127.0.0.1:8000"))
     api_key = st.text_input("API key", type="password")
     st.caption("Your key decides what you can see and do (employee, lead or admin).")
 

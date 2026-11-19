@@ -1,0 +1,11 @@
+# Optional: OCR for screenshot evidence (textkit/ocr.py). Large download (hundreds of MB).
+# The code handles both PaddleOCR 2.x and 3.x result formats and works without OCR installed.
+# Not exercised by the default test suite and not tested in CI.
+#
+# PaddleOCR's dependency paddlex currently requires numpy<2.4 and PyYAML==6.0.2, which are older
+# than the pins in requirements.txt. Installing this file on top of requirements.txt therefore
+# downgrades those two packages on purpose. Prefer a separate environment or image for OCR.
+numpy<2.4
+PyYAML==6.0.2
+paddlepaddle>=3.0,<4
+paddleocr>=3.0,<4

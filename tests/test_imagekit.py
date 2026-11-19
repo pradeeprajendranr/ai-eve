@@ -1,7 +1,6 @@
 import io
 import random
 
-import pytest
 from PIL import Image, ImageDraw
 
 from textkit.imagekit import hamming, image_features, screenshot_features

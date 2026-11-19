@@ -1,0 +1,5 @@
+# Development and CI tools. Install with:  pip install -r requirements-dev.txt
+-r requirements.txt
+pytest==9.1.1
+ruff==0.17.5
+pip-audit==2.10.1

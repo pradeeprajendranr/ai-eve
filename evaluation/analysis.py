@@ -32,6 +32,10 @@ _CONF_RE = re.compile(r"evidence confidence ([0-9]*\.?[0-9]+)")
 BASELINES = {"B1_log_changed_lines": "log(1 + changed lines)",
              "B2_reviews_by_others": "number of reviews by people other than the author",
              "B3_ci_pass_share": "share of finished CI checks that passed (0 if none)"}
+# Baselines computed outside this module (they need the verifier pipeline), passed in as
+# {name: {task_id: value}}. A task a baseline cannot score gets 0 (no evidence, no credit).
+EXTRA_BASELINES = {"B4_unweighted_checklist":
+                   "mean of AI-EVE's own verifier outputs, equal weights, no confidence"}
 
 
 def _payload(value):
@@ -159,7 +163,8 @@ def _rho_report(a, b, n_boot, seed, min_n_for_ci=20):
             "upper": round(ci["upper"], 3)}
 
 
-def analyze(draw_dir, returned_dir, conn, seed, n_boot=10000, require_lock=True) -> dict:
+def analyze(draw_dir, returned_dir, conn, seed, n_boot=10000, require_lock=True,
+            extra_baselines=None) -> dict:
     info_path = Path(draw_dir) / "sampling_info.json"
     info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
     lock_problems = verify_lock(returned_dir)
@@ -210,9 +215,13 @@ def analyze(draw_dir, returned_dir, conn, seed, n_boot=10000, require_lock=True)
         values = [baseline_values(r["facts"])[name] for r in scored]
         rho = stats.spearman(values, cons_v)
         base[name] = {"values": values, "rho": rho}
+    for name, mapping in (extra_baselines or {}).items():
+        values = [mapping[r["task"]] if mapping.get(r["task"]) is not None else 0.0 for r in scored]
+        base[name] = {"values": values, "rho": stats.spearman(values, cons_v)}
     usable = {n: b for n, b in base.items() if b["rho"] == b["rho"]}
     h2 = {"baselines": {n: {"rho": None if b["rho"] != b["rho"] else round(b["rho"], 3),
-                            "description": BASELINES[n]} for n, b in base.items()}}
+                            "description": BASELINES.get(n) or EXTRA_BASELINES.get(n, n)}
+                         for n, b in base.items()}}
     if usable:
         best = max(usable, key=lambda n: usable[n]["rho"])
         diff = stats.paired_bootstrap_diff(cons_v, ai_v, usable[best]["values"], n_boot=n_boot, seed=seed)

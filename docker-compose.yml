@@ -1,0 +1,99 @@
+# AI-EVE: API on 8000, dashboard on 8501, both bound to 127.0.0.1 only.
+# If one of those ports is taken by another program, set AIEVE_API_PORT / AIEVE_DASHBOARD_PORT in .env.
+#
+#   copy .env.example .env      (then fill it in: see the comments inside)
+#   docker compose up --build
+#
+# Optional PostgreSQL instead of SQLite (untested by default):
+#   docker compose --profile postgres up --build
+#   with POSTGRES_PASSWORD=<a strong password> and
+#   AIEVE_DATABASE_URL=postgresql+psycopg://aieve:<that password>@postgres:5432/aieve in .env,
+#   and INSTALL_POSTGRES=1 so the driver is installed in the image.
+#
+# To publish beyond your own machine, put a reverse proxy with HTTPS in front
+# (see deploy/Caddyfile.example). Do not simply change the ports to 0.0.0.0.
+
+name: ai-eve
+
+x-aieve: &aieve
+  build:
+    context: .
+    args:
+      INSTALL_OCR: ${INSTALL_OCR:-0}
+      INSTALL_POSTGRES: ${INSTALL_POSTGRES:-0}
+  image: ai-eve:local
+  restart: unless-stopped
+  env_file:
+    - .env                      # GITHUB_TOKEN, AIEVE_API_KEYS, AIEVE_PSEUDONYM_SALT, ...
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  api:
+    <<: *aieve
+    ports:
+      - "127.0.0.1:${AIEVE_API_PORT:-8000}:8000"
+    environment:
+      # Overrides any DATABASE_URL in .env, so the database always lives in the volume
+      # unless you deliberately set AIEVE_DATABASE_URL (for example for PostgreSQL).
+      DATABASE_URL: ${AIEVE_DATABASE_URL:-sqlite:////data/ai_eve.db}
+    volumes:
+      - aieve-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  dashboard:
+    <<: *aieve
+    # The dashboard has no database access. It calls the API by its service name.
+    entrypoint: []
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - dashboard/app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "127.0.0.1:${AIEVE_DASHBOARD_PORT:-8501}:8501"
+    environment:
+      AIEVE_API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aieve
+      POSTGRES_USER: aieve
+      # Empty unless you set it in .env. The postgres container refuses to start without a password,
+      # so this only matters when you use --profile postgres.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - aieve-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aieve -d aieve"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  aieve-data:
+  aieve-pg:

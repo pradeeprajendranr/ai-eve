@@ -9,3 +9,8 @@ config/teams.yaml
 # Evaluation study files (private)
 evaluation/sheets/
 evaluation/snapshots/
+
+*.db.bak-*
+evaluation/sheets/
+evaluation/snapshots/
+demo/

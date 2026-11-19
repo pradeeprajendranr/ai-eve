@@ -20,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from sqlalchemy import create_engine
 
-from evaluation import analysis
+from evaluation import ablation, analysis, rescoring
 
 
 def main(argv=None) -> int:
@@ -31,6 +31,7 @@ def main(argv=None) -> int:
     parser.add_argument("--seed", required=True, help="bootstrap seed (record it in the protocol)")
     parser.add_argument("--returned", help="default: <draw>/returned")
     parser.add_argument("--resamples", type=int, default=10000)
+    parser.add_argument("--profile", default="developer", help="scoring profile (for baseline B4)")
     parser.add_argument("--allow-unlocked", action="store_true")
     parser.add_argument("--out", help="result file name (default analysis_result.json)")
     args = parser.parse_args(argv)
@@ -47,11 +48,19 @@ def main(argv=None) -> int:
     if out.exists():
         print(f"STOP: {out.name} already exists; results are never overwritten (use --out).")
         return 1
+    # Baseline B4 (unweighted checklist) needs the verifier pipeline, so it is computed here.
+    snapshot = rescoring.load_snapshot(db, args.profile)
+    b4 = {}
+    for task in analysis.load_key(draw)[0].values():
+        if task in snapshot.bundle.by_task:
+            b4[task] = ablation.score_variant(rescoring.results_for(snapshot, task),
+                                              snapshot.profile, "B4_unweighted_checklist")
     engine = create_engine(f"sqlite:///{db.as_posix()}")
     try:
         with engine.connect() as conn:
             result = analysis.analyze(draw, returned, conn, args.seed, args.resamples,
-                                      require_lock=not args.allow_unlocked)
+                                      require_lock=not args.allow_unlocked,
+                                      extra_baselines={"B4_unweighted_checklist": b4})
     except ValueError as err:
         print(f"STOP: {err}")
         return 1

@@ -1,0 +1,15 @@
+# gitleaks configuration: the default rules plus a small allowlist for documented placeholders.
+# Anything that looks like a real secret is still reported.
+title = "AI-EVE gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Template and documentation placeholders"
+paths = [
+  '''(^|/)\.env\.example$''',
+]
+regexes = [
+  '''(?i)(example|dummy|fake|placeholder|not-a-real|changeme)[-_a-z0-9]*''',
+]

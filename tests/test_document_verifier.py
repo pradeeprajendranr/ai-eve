@@ -1,6 +1,5 @@
 from datetime import datetime
 
-import pytest
 
 from textkit.features import build_features, task_features
 from verifiers.document import verify_document, verify_documents
