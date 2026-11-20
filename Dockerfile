@@ -4,7 +4,7 @@
 # Layers are ordered so that the slow, network-heavy steps (installing packages) are cached and
 # only re-run when the requirements files change, not when ordinary source files change.
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
