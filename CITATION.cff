@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use AI-EVE in your work, please cite it as below."
+title: "AI-EVE: AI-based Evidence Verification Engine"
+abstract: >-
+  AI-EVE collects public evidence of work on a task (for example a merged pull request), verifies
+  it with transparent checks, and produces an explainable score with a confidence value. It is
+  built for research on evidence-based work assessment and is designed around consent, pseudonyms
+  and metadata-only collection.
+type: software
+authors:
+  - given-names: "Pradeep kumar"
+    family-names: "R"
+repository-code: "https://github.com/pradeeprajendranr/ai-eve"
+license: Apache-2.0
+keywords:
+  - evidence verification
+  - software engineering
+  - explainable scoring
+  - research software

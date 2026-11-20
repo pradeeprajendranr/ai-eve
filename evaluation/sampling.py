@@ -26,6 +26,7 @@ from sqlalchemy import MetaData, Table, select
 
 TOOL = "evaluation-sampling-v1"
 TASK_RE = re.compile(r"^github:(?P<repo>[^#\s]+)#(?P<number>\d+)$")
+DEMO_REPO_PREFIX = "demo-org/"      # synthetic demo data (scripts/make_demo_data.py) is never sampled
 MIN_GAP = 15                      # a repeat sits at least this many places from its original
 SHEET_COLUMNS = ["item_id", "pr_url", "score", "cannot_rate_reason", "minutes", "notes"]
 KEY_COLUMNS = ["item_id", "repeat_of", "task_id", "repo", "number", "pr_url"]
@@ -78,6 +79,9 @@ def eligible_prs(conn, exclude_person_ids=frozenset()):
     per_repo = defaultdict(Counter)
     for info in scan_pull_requests(conn).values():
         if not info["is_pr"]:
+            continue
+        if info["repo"].startswith(DEMO_REPO_PREFIX):
+            counts["demo_data_ignored"] += 1
             continue
         counts["pull_requests"] += 1
         per_repo[info["repo"]]["pull_requests"] += 1

@@ -1,13 +1,17 @@
-# syntax=docker/dockerfile:1
 # AI-EVE image. One image runs both the API and the dashboard (the command differs per service).
 # No secrets are baked in: configuration comes from environment variables at run time.
+#
+# Layers are ordered so that the slow, network-heavy steps (installing packages) are cached and
+# only re-run when the requirements files change, not when ordinary source files change.
 
 FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=60 \
+    PIP_RETRIES=10
 
 # Build switches (off by default): docker compose build --build-arg INSTALL_OCR=1
 ARG INSTALL_OCR=0
@@ -19,10 +23,15 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin aieve \
 
 WORKDIR /app
 
-COPY requirements.txt requirements-dev.txt requirements-ocr.txt requirements-postgres.txt ./
+# 1. The main dependencies. Only requirements.txt is copied here, so editing any other file
+#    (including the optional extras) does not trigger a new download.
+COPY requirements.txt ./
 RUN pip install --upgrade pip \
-    && pip install -r requirements.txt \
-    && if [ "$INSTALL_POSTGRES" = "1" ]; then pip install -r requirements-postgres.txt; fi \
+    && pip install -r requirements.txt
+
+# 2. Optional extras, installed only when switched on.
+COPY requirements-postgres.txt requirements-ocr.txt ./
+RUN if [ "$INSTALL_POSTGRES" = "1" ]; then pip install -r requirements-postgres.txt; fi \
     && if [ "$INSTALL_OCR" = "1" ]; then \
          apt-get update \
          && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
@@ -30,6 +39,21 @@ RUN pip install --upgrade pip \
          && pip install -r requirements-ocr.txt; \
        fi
 
+
+# Test image: docker build --target test -t ai-eve:test .   then   docker run --rm ai-eve:test
+FROM base AS test
+USER root
+COPY requirements-dev.txt ./
+RUN pip install -r requirements-dev.txt
+# .dockerignore keeps .env, databases, virtual environments and study data out of the image.
+COPY --chown=aieve:aieve . .
+ENV DATABASE_URL=sqlite:////data/ai_eve.db
+USER aieve
+CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+
+
+# The default target (what "docker build ." and docker compose use). It must stay the LAST stage.
+FROM base AS runtime
 # .dockerignore keeps .env, databases, virtual environments and study data out of the image.
 COPY --chown=aieve:aieve . .
 
@@ -47,16 +71,3 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
-
-
-# Test image: docker build --target test -t ai-eve:test .   then   docker run --rm ai-eve:test
-FROM base AS test
-USER root
-RUN pip install -r requirements-dev.txt
-USER aieve
-ENTRYPOINT []
-CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-
-
-# The default target (what "docker build ." and docker compose use) must stay the runtime image.
-FROM base AS runtime
