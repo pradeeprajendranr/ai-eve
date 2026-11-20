@@ -5,6 +5,7 @@ from collections import defaultdict
 
 from sqlalchemy import MetaData, Table, select
 from scoring import engagement, store
+from scoring.confidence import is_low_evidence, read_confidence
 from scoring.engine import load_profile
 from scoring.people import parse_confidence, settings, summarize_people, task_difficulty
 
@@ -39,10 +40,10 @@ def build_report(session, cfg: dict = None) -> list:
     scored = []
     for task_id, row in effective.items():
         overridden = row["profile_version"] == store.OVERRIDE_VERSION
-        low = (row["explanation"] or "").startswith("[LOW EVIDENCE]")
+        low = is_low_evidence(row)
         scored.append({
             "task_id": task_id, "owner": row["person_id"], "score": float(row["score"]),
-            "confidence": parse_confidence(row["explanation"], overridden),
+            "confidence": read_confidence(row, overridden, parse_confidence),
             "difficulty": task_difficulty([p for _, p in by_task.get(task_id, [])], cfg),
             "counted": overridden or not low,
         })

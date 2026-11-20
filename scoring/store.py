@@ -44,10 +44,17 @@ def save_task_score(session, task_id: str, person_id: str, result: dict) -> bool
     explanation = result["explanation"]
     if result["low_evidence"]:
         explanation = "[LOW EVIDENCE] " + explanation
-    session.execute(insert(scores).values(
+    values = dict(
         task_id=task_id, person_id=person_id, score=result["score"],
         explanation=explanation, profile_version=result["profile_version"],
-        created_at=_now()))
+        created_at=_now())
+    # Real columns, present once the "scores confidence" migration has run. An older database
+    # does not have them yet, and then only the explanation text is stored, as before.
+    if "confidence" in scores.c:
+        values["confidence"] = result.get("confidence")
+    if "low_evidence" in scores.c:
+        values["low_evidence"] = bool(result["low_evidence"])
+    session.execute(insert(scores).values(**values))
     # A manager override belongs to the task's owner. Keep it linked if the owner's ID changes
     # (for example after the pseudonym rebuild), so the person still sees their confirmed score.
     session.execute(update(scores).where(

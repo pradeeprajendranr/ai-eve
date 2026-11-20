@@ -98,16 +98,25 @@ def consensus(per_rater: dict, main_items) -> dict:
 
 def ai_eve_scores(conn) -> dict:
     """{task_id: {"score": float or None, "confidence": float or None}}. Manager overrides are
-    ignored: a human edit is not an AI-EVE score. The latest computed row per task is used."""
+    ignored: a human edit is not an AI-EVE score. The latest computed row per task is used.
+    Confidence comes from the stored column when the database has it, else from the explanation."""
     scores = Table("scores", MetaData(), autoload_with=conn)
+    has_column = "confidence" in scores.c
+    columns = [scores.c.id, scores.c.task_id, scores.c.score, scores.c.explanation,
+               scores.c.profile_version]
+    if has_column:
+        columns.append(scores.c.confidence)
     out = {}
-    query = select(scores.c.id, scores.c.task_id, scores.c.score, scores.c.explanation,
-                   scores.c.profile_version).order_by(scores.c.id)
-    for _, task_id, score, explanation, version in conn.execute(query):
-        if version == OVERRIDE_VERSION:
+    for row in conn.execute(select(*columns).order_by(scores.c.id)):
+        if row.profile_version == OVERRIDE_VERSION:
             continue
-        match = _CONF_RE.search(explanation or "")
-        out[task_id] = {"score": score, "confidence": float(match.group(1)) if match else None}
+        stored = row.confidence if has_column else None
+        if stored is not None:
+            confidence = float(stored)
+        else:
+            match = _CONF_RE.search(row.explanation or "")
+            confidence = float(match.group(1)) if match else None
+        out[row.task_id] = {"score": row.score, "confidence": confidence}
     return out
 
 
