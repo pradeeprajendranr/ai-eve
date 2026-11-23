@@ -12,6 +12,8 @@ authors:
     family-names: "R"
 repository-code: "https://github.com/pradeeprajendranr/ai-eve"
 license: Apache-2.0
+version: 0.9.0
+date-released: 2026-11-23
 keywords:
   - evidence verification
   - software engineering

@@ -4,13 +4,21 @@ All notable changes to AI-EVE. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-23
+
+First complete release candidate. The evaluation study has not been run yet, so no result is claimed.
+
 ### Added
 - Dependency pins (`requirements*.txt`), Dockerfile and Compose setup, health checks.
 - CI (lint, tests, dependency audit, secret scan, Docker smoke test) and Dependabot.
 - `scores.confidence` and `scores.low_evidence` columns with a tested migration; readers fall back
   to the explanation text for older rows.
 - Demo data (`scripts/make_demo_data.py`), clearly synthetic and excluded from any study sample.
-- Project documents: license (Apache-2.0), security policy, contributing guide, citation file.
+- Project documents: license (Apache-2.0), README and `docs/`, security policy, contributing guide,
+  citation file.
+- Release checks: `scripts/scan_history.ps1` (secrets and personal data in the whole git history)
+  and `scripts/fresh_clone_test.ps1` (clone the committed state and prove it installs, passes its
+  tests, migrates, loads the demo and serves the API).
 
 ### Changed
 - The per-task scoring logic moved into `scoring/pipeline.py` so the evaluation uses the same
