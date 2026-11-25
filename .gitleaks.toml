@@ -13,3 +13,9 @@ paths = [
 regexes = [
   '''(?i)(example|dummy|fake|placeholder|not-a-real|changeme)[-_a-z0-9]*''',
 ]
+[[allowlists]]
+description = "Fake API key constants used by the security tests"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|/)tests/test_security\.py$''',
+]
