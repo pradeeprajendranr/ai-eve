@@ -50,7 +50,7 @@ Step 2 "Secret-shaped text in any commit (commit ids only, no values)"
 $content = @(
     @{ Name = "GitHub tokens";                 Regex = 'github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{30,}' },
     @{ Name = "pseudonym salt values";         Regex = 'AIEVE_PSEUDONYM_SALT=[A-Za-z0-9_-]{16,}' },
-    @{ Name = "API key values";                Regex = 'AIEVE_API_KEYS=[^[:space:]]{20,}' },
+    @{ Name = "API key entries (key:role:identity)"; Regex = 'AIEVE_API_KEYS=(sha256~[0-9a-f]{20,}|[A-Za-z0-9_-]{20,}):(admin|lead|employee):' },
     @{ Name = "private key blocks";            Regex = 'BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY' },
     @{ Name = "cloud access keys";             Regex = 'AKIA[0-9A-Z]{16}' }
 )
@@ -63,18 +63,36 @@ foreach ($rule in $content) {
 # ---------------------------------------------------------------- 3. gitleaks
 Step 3 "gitleaks over the whole history (values are redacted)"
 $code = $null
+$report = Join-Path ([System.IO.Path]::GetTempPath()) "aieve-gitleaks-report.json"
+if (Test-Path $report) { Remove-Item $report -Force }
 if (Get-Command gitleaks -ErrorAction SilentlyContinue) {
-    & gitleaks git . --config $Config --redact --no-banner
+    & gitleaks git . --config $Config --redact --no-banner --report-format json --report-path $report
     $code = $LASTEXITCODE
 } elseif (Get-Command docker -ErrorAction SilentlyContinue) {
-    & docker run --rm -v "${PWD}:/repo" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo `
-        zricethezav/gitleaks:v8.30.1 git /repo --config "/repo/$Config" --redact --no-banner
+    $tmp = Split-Path $report -Parent
+    & docker run --rm -v "${PWD}:/repo" -v "${tmp}:/out" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo `
+        zricethezav/gitleaks:v8.30.1 git /repo --config "/repo/$Config" --redact --no-banner --report-format json --report-path /out/aieve-gitleaks-report.json
     $code = $LASTEXITCODE
 } else {
     Look "gitleaks and Docker were not found, so this part was skipped (the CI workflow runs it too)."
 }
 if ($code -eq 0) { Pass "gitleaks found no leaks" }
-elseif ($code -eq 1) { Found "gitleaks reported leaks (see above: file, commit and rule; values are hidden)" }
+elseif ($code -eq 1) {
+    Found "gitleaks reported leaks"
+    # Only rule, file, line, commit and date are shown. The report also holds an author e-mail and a
+    # redacted match; those are never printed, and the report file is deleted afterwards.
+    if (Test-Path $report) {
+        try {
+            $findings = @(Get-Content $report -Raw | ConvertFrom-Json)
+            foreach ($f in $findings) {
+                $short = ""
+                if ($f.Commit) { $short = $f.Commit.Substring(0, [Math]::Min(7, $f.Commit.Length)) }
+                Detail ("rule {0}   {1}:{2}   commit {3}   {4}" -f $f.RuleID, $f.File, $f.StartLine, $short, $f.Date)
+            }
+        } catch { Detail "(could not read the gitleaks report)" }
+        Remove-Item $report -Force -ErrorAction SilentlyContinue
+    }
+}
 elseif ($null -ne $code) { Look "gitleaks exited with code $code. If it printed an error, send me that message." }
 
 # ---------------------------------------------------------------- 4. author and committer e-mail addresses
