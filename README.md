@@ -57,7 +57,15 @@ streamlit run dashboard/app.py          # dashboard on http://127.0.0.1:8501
 
 ### With real GitHub data
 
-Put a read-only GitHub token in `.env` (`GITHUB_TOKEN`), then:
+**Before collecting real data, configure `AIEVE_PSEUDONYM_SALT` in `.env`.** Generate a strong value in PowerShell:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Copy the output into `.env` as `AIEVE_PSEUDONYM_SALT=<generated-value>`. Do this before the first real-data collection: without a salt, legacy IDs use an unsalted hash that can be guessed from public usernames. AI-EVE records the pseudonym scheme and refuses to mix schemes; adding a salt after collecting data requires the documented pseudonym rebuild, which clears collected evidence and scores. Keep the salt private and backed up.
+
+Then put a read-only GitHub token in `.env` (`GITHUB_TOKEN`) and run:
 
 ```powershell
 python scripts/run_pipeline.py owner/repo --limit 50
